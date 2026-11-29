@@ -35,6 +35,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QFrame,
     QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
@@ -680,6 +681,122 @@ class SlidingIndicator(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(self._fill)
         painter.drawRoundedRect(rect, self._radius, self._radius)
+
+
+class WindowControlButton(QAbstractButton):
+    """无边框窗口的自绘按钮：最小化 / 最大化-还原 / 关闭。
+
+    默认低调：没有底色，图标用次要文字色；悬停才出现浅色圆角底与主文字色。
+    关闭按钮悬停时整块变红、图标变白。图标全部用线条绘制，不依赖字体字形。
+    """
+
+    TOOLTIPS = {
+        "min": "最小化",
+        "max": "最大化",
+        "close": "关闭",
+    }
+
+    def __init__(self, kind: str, parent=None) -> None:
+        super().__init__(parent)
+        self._kind = kind if kind in self.TOOLTIPS else "min"
+        self._maximized = False
+        self._hover = False
+        self._icon = QColor("#61666b")
+        self._hover_icon = QColor("#0f1115")
+        self._hover_bg = QColor(15, 17, 21, 16)
+        self._close_bg = QColor("#e81123")
+        self._close_icon = QColor("#ffffff")
+
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedSize(36, 26)
+        self.setToolTip(self.TOOLTIPS[self._kind])
+        self.setAccessibleName(self.TOOLTIPS[self._kind])
+
+    # ------------------------------------------------------------ settings
+    def kind(self) -> str:
+        return self._kind
+
+    def set_maximized(self, maximized: bool) -> None:
+        maximized = bool(maximized)
+        if maximized == self._maximized:
+            return
+        self._maximized = maximized
+        if self._kind == "max":
+            text = "还原" if maximized else "最大化"
+            self.setToolTip(text)
+            self.setAccessibleName(text)
+        self.update()
+
+    def set_colors(
+        self,
+        icon: QColor,
+        hover_icon: QColor,
+        hover_bg: QColor,
+        close_bg: QColor | None = None,
+    ) -> None:
+        self._icon = QColor(icon)
+        self._hover_icon = QColor(hover_icon)
+        self._hover_bg = QColor(hover_bg)
+        if close_bg is not None:
+            self._close_bg = QColor(close_bg)
+        self.update()
+
+    # ------------------------------------------------------------- events
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self._hover:
+            if self._kind == "close":
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(self._close_bg)
+                painter.drawRoundedRect(rect, 7, 7)
+            else:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(self._hover_bg)
+                painter.drawRoundedRect(rect, 7, 7)
+
+        if self._kind == "close" and self._hover:
+            color = self._close_icon
+        elif self._hover:
+            color = self._hover_icon
+        else:
+            color = self._icon
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(color, 1.25, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        half = 4.5
+
+        if self._kind == "min":
+            painter.drawLine(QPointF(cx - half, cy), QPointF(cx + half, cy))
+        elif self._kind == "max" and not self._maximized:
+            side = 9.0
+            painter.drawRect(QRectF(cx - side / 2, cy - side / 2, side, side))
+        elif self._kind == "max":
+            # 还原：后窗只画上半边与右边，前窗画完整小方框，避免线条交叉
+            side = 7.6
+            back = QRectF(cx - side / 2 + 2.0, cy - side / 2 - 2.0, side, side)
+            front = QRectF(cx - side / 2 - 2.0, cy - side / 2 + 2.0, side, side)
+            painter.drawLine(back.topLeft(), back.topRight())
+            painter.drawLine(back.topRight(), back.bottomRight())
+            painter.drawRect(front)
+        else:
+            painter.drawLine(QPointF(cx - half, cy - half), QPointF(cx + half, cy + half))
+            painter.drawLine(QPointF(cx + half, cy - half), QPointF(cx - half, cy + half))
 
 
 class NewTaskButton(QWidget):

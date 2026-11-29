@@ -1,15 +1,33 @@
-"""主窗口：左侧导航 + 页面容器"""
+"""主窗口：左侧导航 + 页面容器（自绘无边框窗口）"""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+import sys
+
+try:
+    import ctypes
+    from ctypes import wintypes
+except Exception:  # pragma: no cover - 仅 Windows 桌面环境会用到
+    ctypes = None  # type: ignore[assignment]
+    wintypes = None  # type: ignore[assignment]
+
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
     QApplication,
     QButtonGroup,
+    QComboBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
+    QPlainTextEdit,
     QPushButton,
+    QScrollBar,
     QStackedWidget,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -22,9 +40,78 @@ from .pages.home_page import HomePage
 from .pages.settings_page import SettingsPage
 from .pages.template_page import TemplatePage
 from .store import ProjectStore
-from .widgets import GlassBackdrop, NewTaskButton, SlidingIndicator
+from .widgets import (
+    GlassBackdrop,
+    NewTaskButton,
+    SlidingIndicator,
+    WindowControlButton,
+)
 
 NAV_ITEMS = ["工作台", "报告单模板", "历史项目", "设置"]
+
+# ---------------------------------------------------------------- 无边框窗口
+TITLE_BAR_HEIGHT = 30
+RESIZE_BORDER = 6
+
+IS_WINDOWS = bool(sys.platform.startswith("win") and ctypes is not None and wintypes is not None)
+
+WM_NCCALCSIZE = 0x0083
+WM_NCHITTEST = 0x0084
+WM_NCLBUTTONDBLCLK = 0x00A3
+WM_GETMINMAXINFO = 0x0024
+
+HTCAPTION = 2
+HTCLIENT = 1
+HTLEFT = 10
+HTRIGHT = 11
+HTTOP = 12
+HTTOPLEFT = 13
+HTTOPRIGHT = 14
+HTBOTTOM = 15
+HTBOTTOMLEFT = 16
+HTBOTTOMRIGHT = 17
+
+GWL_STYLE = -16
+GWL_EXSTYLE = -20
+WS_THICKFRAME = 0x00040000
+WS_MAXIMIZEBOX = 0x00010000
+WS_MINIMIZEBOX = 0x00020000
+WS_SYSMENU = 0x00080000
+WS_EX_APPWINDOW = 0x00040000
+
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_FRAMECHANGED = 0x0020
+
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWCP_DONOTROUND = 1
+DWMWCP_ROUND = 2
+MONITOR_DEFAULTTONEAREST = 2
+
+if IS_WINDOWS:
+
+    class _MINMAXINFO(ctypes.Structure):
+        _fields_ = [
+            ("ptReserved", wintypes.POINT),
+            ("ptMaxSize", wintypes.POINT),
+            ("ptMaxPosition", wintypes.POINT),
+            ("ptMinTrackSize", wintypes.POINT),
+            ("ptMaxTrackSize", wintypes.POINT),
+        ]
+
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+else:  # pragma: no cover
+    _MINMAXINFO = None  # type: ignore[assignment]
+    _MONITORINFO = None  # type: ignore[assignment]
+
 
 
 class MainWindow(QMainWindow):
@@ -33,8 +120,10 @@ class MainWindow(QMainWindow):
         self.config = config
         self.store = store
         self._nav_ready = False
+        self._native_frame_ready = False
         transitions.refresh_motion_preference(config)
-        self.setWindowTitle("")
+        self.setWindowTitle(APP_NAME)
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.resize(1180, 780)
         self.setMinimumSize(980, 660)
         self._build_ui()
@@ -57,7 +146,16 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.template)
         self.stack.addWidget(self.history)
         self.stack.addWidget(self.settings)
-        layout.addWidget(self.stack, 1)
+
+        # 内容区 = 顶部 30px 拖拽带 + 页面栈；拖拽带透明，玻璃背景直接透到窗口边缘
+        content = QWidget()
+        content.setObjectName("ContentShell")
+        column = QVBoxLayout(content)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._build_title_bar())
+        column.addWidget(self.stack, 1)
+        layout.addWidget(content, 1)
 
         self.setCentralWidget(self.root)
 
@@ -80,7 +178,50 @@ class MainWindow(QMainWindow):
             str(self.config.get("theme.background_image", "") or "")
         )
         self._apply_nav_indicator_theme()
+        self._sync_window_buttons(mode)
         self._theme_mode = mode
+
+    def _build_title_bar(self) -> QWidget:
+        """顶部拖拽带：整条空白区域可拖动 / 双击最大化，右侧是自绘窗口按钮。"""
+        bar = QWidget()
+        bar.setObjectName("TitleBar")
+        bar.setFixedHeight(TITLE_BAR_HEIGHT)
+
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(0, 2, 6, 2)
+        row.setSpacing(2)
+        row.addStretch(1)
+
+        self._btn_min = WindowControlButton("min")
+        self._btn_max = WindowControlButton("max")
+        self._btn_close = WindowControlButton("close")
+        self._btn_min.clicked.connect(self.showMinimized)
+        self._btn_max.clicked.connect(self._toggle_maximize)
+        self._btn_close.clicked.connect(self.close)
+        for button in (self._btn_min, self._btn_max, self._btn_close):
+            row.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._title_bar = bar
+        return bar
+
+    def _toggle_maximize(self) -> None:
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def _sync_window_buttons(self, mode: str) -> None:
+        """窗口按钮跟随深浅主题：默认低调，悬停才明显。"""
+        if not hasattr(self, "_btn_close"):
+            return
+        dark = mode == "dark"
+        palette = theme.PALETTES["dark" if dark else "light"]
+        icon = QColor(palette["text_muted"])
+        hover_icon = QColor(palette["text"])
+        hover_bg = QColor(255, 255, 255, 26) if dark else QColor(15, 17, 21, 16)
+        for button in (self._btn_min, self._btn_max, self._btn_close):
+            button.set_colors(icon, hover_icon, hover_bg, QColor("#e81123"))
+        self._btn_max.set_maximized(self.isMaximized())
 
     def _new_task(self) -> None:
         self.navigate(0)
@@ -95,7 +236,10 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(14, 18, 14, 14)
         lay.setSpacing(4)
 
-        brand = QHBoxLayout()
+        # 品牌行单独包一层：这一条的空白处也作为窗口拖拽区
+        self._brand_row = QWidget()
+        brand = QHBoxLayout(self._brand_row)
+        brand.setContentsMargins(0, 0, 0, 0)
         brand.setSpacing(6)
         logo = QLabel(APP_NAME)
         logo.setObjectName("Logo")
@@ -104,7 +248,7 @@ class MainWindow(QMainWindow):
         version = QLabel(f"V{APP_VERSION}")
         version.setObjectName("VersionChip")
         brand.addWidget(version)
-        lay.addLayout(brand)
+        lay.addWidget(self._brand_row)
         lay.addSpacing(10)
 
         self.btn_new_task = NewTaskButton("新建任务")
@@ -195,6 +339,226 @@ class MainWindow(QMainWindow):
             self._nav_ready = True
             # 首次显示后布局才有真实几何，稍后再摆指示器
             QTimer.singleShot(0, self._sync_nav_indicator)
+        if not self._native_frame_ready:
+            self._native_frame_ready = True
+            # 原生句柄就绪后再补样式位，避免 Qt 显示流程把它覆盖掉
+            QTimer.singleShot(0, self._setup_native_window)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "_btn_max"):
+            maximized = self.isMaximized()
+            self._btn_max.set_maximized(maximized)
+            self._set_window_corner(not maximized)
+        super().changeEvent(event)
+
+    # ---------------------------------------------- 无边框窗口（Windows 原生）
+    def _setup_native_window(self) -> None:
+        """补上可缩放边框、最大化能力与任务栏身份，并设置 Win11 圆角。"""
+        self._apply_native_frame()
+        self._set_window_corner(not self.isMaximized())
+
+    def _apply_native_frame(self) -> None:
+        """Qt 的 FramelessWindowHint 会去掉 WS_THICKFRAME / 系统菜单位。
+
+        这里只补回「可缩放 + 最大化/最小化 + 系统菜单」与任务栏身份；
+        客户区由 WM_NCCALCSIZE 返回 0 拉满整窗，视觉上仍是干净的玻璃背景。
+        """
+        if not IS_WINDOWS:
+            return
+        try:
+            hwnd = wintypes.HWND(int(self.winId()))
+            user32 = ctypes.windll.user32
+
+            get_long = user32.GetWindowLongPtrW
+            get_long.restype = ctypes.c_longlong
+            get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+            set_long = user32.SetWindowLongPtrW
+            set_long.restype = ctypes.c_longlong
+            set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_longlong]
+
+            style = get_long(hwnd, GWL_STYLE)
+            style |= WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU
+            set_long(hwnd, GWL_STYLE, style)
+
+            ex_style = get_long(hwnd, GWL_EXSTYLE) | WS_EX_APPWINDOW
+            set_long(hwnd, GWL_EXSTYLE, ex_style)
+
+            user32.SetWindowPos.argtypes = [
+                wintypes.HWND,
+                wintypes.HWND,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_uint,
+            ]
+            user32.SetWindowPos(
+                hwnd,
+                wintypes.HWND(0),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            )
+        except Exception:
+            pass
+
+    def _set_window_corner(self, rounded: bool) -> None:
+        """Win11 DWM 圆角；系统不支持时静默退化为直角。"""
+        if not IS_WINDOWS:
+            return
+        try:
+            preference = ctypes.c_int(DWMWCP_ROUND if rounded else DWMWCP_DONOTROUND)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(int(self.winId())),
+                ctypes.c_uint(DWMWA_WINDOW_CORNER_PREFERENCE),
+                ctypes.byref(preference),
+                ctypes.sizeof(preference),
+            )
+        except Exception:
+            pass
+
+    def _drag_zone_contains(self, pos: QPoint) -> bool:
+        """pos 是否落在顶部拖拽带或侧栏品牌行空白处（窗口坐标）。"""
+        if hasattr(self, "_title_bar") and self._title_bar.isVisible():
+            origin = self._title_bar.mapTo(self, QPoint(0, 0))
+            if QRect(origin, self._title_bar.size()).contains(pos):
+                return True
+
+        brand = getattr(self, "_brand_row", None)
+        if brand is not None and brand.isVisible():
+            origin = brand.mapTo(self, QPoint(0, 0))
+            bottom = origin.y() + brand.height()
+            # 品牌行与「新建任务」之间留 2px 安全距离，避免误拖到按钮
+            new_task_top = self.btn_new_task.mapTo(self, QPoint(0, 0)).y()
+            bottom = min(bottom, new_task_top - 2)
+            if pos.x() < self._sidebar.width() and 0 <= pos.y() <= bottom:
+                return True
+        return False
+
+    def _point_on_control(self, pos: QPoint) -> bool:
+        """拖拽带内的可交互控件（按钮/输入框/滚动条等）不参与拖动。"""
+        widget = self.childAt(pos)
+        while widget is not None and widget is not self:
+            if widget is getattr(self, "_title_bar", None):
+                return False
+            if isinstance(
+                widget,
+                (
+                    QAbstractButton,
+                    QAbstractItemView,
+                    QAbstractSlider,
+                    QComboBox,
+                    QLineEdit,
+                    QPlainTextEdit,
+                    QScrollBar,
+                    QTabBar,
+                ),
+            ):
+                return True
+            # 自绘的可点击控件（如「新建任务」）统一设了点手光标
+            if widget.cursor().shape() != Qt.CursorShape.ArrowCursor:
+                return True
+            widget = widget.parentWidget()
+        return False
+
+    def _hit_test(self) -> int:
+        return self._hit_test_at(self.mapFromGlobal(QCursor.pos()))
+
+    def _hit_test_at(self, pos: QPoint) -> int:
+        """按窗口内坐标返回 WM_NCHITTEST 结果（单独拆出便于自检）。"""
+        if not self.rect().contains(pos):
+            return HTCLIENT
+
+        width, height = self.width(), self.height()
+        border = RESIZE_BORDER
+        maximized = self.isMaximized()
+
+        if not maximized:
+            left = pos.x() < border
+            right = pos.x() >= width - border
+            top = pos.y() < border
+            bottom = pos.y() >= height - border
+            if top and left:
+                return HTTOPLEFT
+            if top and right:
+                return HTTOPRIGHT
+            if bottom and left:
+                return HTBOTTOMLEFT
+            if bottom and right:
+                return HTBOTTOMRIGHT
+            if left:
+                return HTLEFT
+            if right:
+                return HTRIGHT
+            if top:
+                return HTTOP
+            if bottom:
+                return HTBOTTOM
+
+        if self._drag_zone_contains(pos) and not self._point_on_control(pos):
+            return HTCAPTION
+        return HTCLIENT
+
+    def _apply_maximized_metrics(self, msg) -> None:
+        """最大化时贴齐工作区（不盖任务栏），并保留最小尺寸约束。"""
+        try:
+            info = ctypes.cast(msg.lParam, ctypes.POINTER(_MINMAXINFO)).contents
+            hwnd = wintypes.HWND(int(self.winId()))
+            user32 = ctypes.windll.user32
+            monitor = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            monitor_info = _MONITORINFO()
+            monitor_info.cbSize = ctypes.sizeof(_MONITORINFO)
+            if not user32.GetMonitorInfoW(monitor, ctypes.byref(monitor_info)):
+                return
+
+            work = monitor_info.rcWork
+            screen = monitor_info.rcMonitor
+            info.ptMaxPosition.x = work.left - screen.left
+            info.ptMaxPosition.y = work.top - screen.top
+            info.ptMaxSize.x = work.right - work.left
+            info.ptMaxSize.y = work.bottom - work.top
+
+            dpr = self.devicePixelRatioF()
+            minimum = self.minimumSize()
+            info.ptMinTrackSize.x = max(1, int(round(minimum.width() * dpr)))
+            info.ptMinTrackSize.y = max(1, int(round(minimum.height() * dpr)))
+        except Exception:
+            pass
+
+    def nativeEvent(self, eventType, message):
+        if not IS_WINDOWS:
+            return super().nativeEvent(eventType, message)
+        try:
+            if bytes(eventType) != b"windows_generic_MSG":
+                return super().nativeEvent(eventType, message)
+        except Exception:
+            return super().nativeEvent(eventType, message)
+
+        try:
+            msg = wintypes.MSG.from_address(int(message))
+        except Exception:
+            return super().nativeEvent(eventType, message)
+
+        if msg.message == WM_NCCALCSIZE:
+            # 客户区 = 整窗，去掉系统边框留白，背景才能铺到窗口边缘
+            if msg.wParam:
+                return True, 0
+            return super().nativeEvent(eventType, message)
+
+        if msg.message == WM_NCHITTEST:
+            return True, self._hit_test()
+
+        if msg.message == WM_GETMINMAXINFO:
+            self._apply_maximized_metrics(msg)
+            return True, 0
+
+        if msg.message == WM_NCLBUTTONDBLCLK and msg.wParam == HTCAPTION:
+            self._toggle_maximize()
+            return True, 0
+
+        return super().nativeEvent(eventType, message)
 
     def eventFilter(self, obj, event) -> bool:
         if obj is getattr(self, "_sidebar", None) and event.type() == QEvent.Type.Resize:
@@ -270,6 +634,7 @@ class MainWindow(QMainWindow):
         self.home.set_glass_mode(mode)
         self.btn_new_task.set_theme(mode)
         self._apply_nav_indicator_theme()
+        self._sync_window_buttons(mode)
         self._theme_mode = mode
 
         if before is not None and not before.isNull():
