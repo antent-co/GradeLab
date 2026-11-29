@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
-    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -40,7 +39,9 @@ from ..contract import GRADING_JSON_SCHEMA, TABLE_PARSE_SYSTEM
 from ..lan_server import lan_server
 from ..llm_client import LLMError, request_candidates, resolve_api_config
 from .. import theme as theme_module
+from ..transitions import AnimatedDialog
 from ..update_check import GITHUB_REPO_URL, GITHUB_RELEASES_URL, is_newer
+from ..widgets import show_toast
 from ..workers import ApiTestWorker, UpdateCheckWorker
 
 
@@ -491,6 +492,7 @@ class SettingsPage(QWidget):
         if address:
             QApplication.clipboard().setText(address)
             self.lbl_lan_status.setText("已复制到剪贴板：" + address)
+            show_toast(self.window(), "局域网地址已复制")
 
     def _build_about_card(self) -> QFrame:
         card, lay = self._card()
@@ -894,10 +896,10 @@ class SettingsPage(QWidget):
             + "\n\n【表格转写提示词：Excel 无法识别时发给 API】\n"
             + TABLE_PARSE_SYSTEM
         )
-        dialog = QDialog(self)
+        dialog = AnimatedDialog(self)
         dialog.setWindowTitle("API 契约与提示词")
         dialog.resize(760, 560)
-        lay = QVBoxLayout(dialog)
+        lay = QVBoxLayout(dialog._body)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
 
@@ -979,6 +981,7 @@ class SettingsPage(QWidget):
         self.config.save()
         self.btn_save.setText("已保存")
         QTimer.singleShot(1500, lambda: self.btn_save.setText("保存设置"))
+        show_toast(self.window(), "设置已保存")
 
     def _reset_theme(self) -> None:
         """只重置主题相关设置，保留 API Key 等配置。"""

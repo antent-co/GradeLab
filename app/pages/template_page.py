@@ -41,6 +41,8 @@ from ..template_sections import (
     section_text,
 )
 from ..template_store import TemplateStore
+from ..transitions import StaggerRunner
+from ..widgets import HoverLift, drop_hover_effects, show_toast
 from ..workers import TemplateBuildWorker, TemplateQuestionWorker
 
 LANDING = 0
@@ -88,6 +90,7 @@ class OptionRow(QFrame):
             self.btn_refresh.setFixedSize(30, 30)
             self.btn_refresh.clicked.connect(self.refresh_requested.emit)
             lay.addWidget(self.btn_refresh, 0)
+        HoverLift(self)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -110,6 +113,8 @@ class TemplatePage(QWidget):
         self._index = 0
         self._pending = "next"
         self._option_buttons: list[QPushButton] = []
+        self._stagger = StaggerRunner(self)
+        self._staggered_sig: tuple | None = None
         self.custom_input: QLineEdit | None = None
         self.note_input: QPlainTextEdit | None = None
 
@@ -241,6 +246,7 @@ class TemplatePage(QWidget):
         quick.setCursor(Qt.CursorShape.PointingHandCursor)
         quick.clicked.connect(self._start_wizard)
         inner.addWidget(quick)
+        HoverLift(quick)
         quick_hint = QLabel("3~5 个问题，边问边选，最后自动整理成表格")
         quick_hint.setObjectName("Caption")
         inner.addWidget(quick_hint)
@@ -251,6 +257,7 @@ class TemplatePage(QWidget):
         advanced.setCursor(Qt.CursorShape.PointingHandCursor)
         advanced.clicked.connect(self._start_advanced)
         inner.addWidget(advanced)
+        HoverLift(advanced)
         advanced_hint = QLabel("已经清楚自己的批改标准，一次填完所有字段")
         advanced_hint.setObjectName("Caption")
         inner.addWidget(advanced_hint)
@@ -606,8 +613,37 @@ class TemplatePage(QWidget):
 
     # ---------------------------------------------------------------- 状态
     def _show_state(self, index: int) -> None:
+        self._stagger.cancel()
+        self._staggered_sig = None
         self.stack.setCurrentIndex(index)
         self.btn_back.setVisible(index != LANDING)
+
+    def on_page_entered(self) -> None:
+        """翻页回调：页面状态 / 可见入口签名变化才错峰。"""
+        if not self.isVisible():
+            return
+        widgets = []
+        for widget in self.findChildren(QWidget):
+            if widget.objectName() not in ("OptionCard", "OptionRow"):
+                continue
+            if not widget.isVisible():
+                continue
+            widgets.append(widget)
+            if len(widgets) >= 6:
+                break
+        sig = (self.stack.currentIndex(), tuple(w.objectName() for w in widgets))
+        if sig == self._staggered_sig:
+            return
+        self._stagger.start(widgets)
+        self._staggered_sig = sig
+
+    def cancel_motion(self) -> None:
+        self._stagger.cancel()
+        drop_hover_effects(self)
+
+    def hideEvent(self, event) -> None:
+        self.cancel_motion()
+        super().hideEvent(event)
 
     def _ensure_api(self) -> bool:
         if self._api is not None:
@@ -1208,6 +1244,7 @@ class TemplatePage(QWidget):
         prefix = "已更新" if updated else "已保存到「管理模板」"
         self.lbl_preview_status.setText(f"{prefix}：{saved.get('name')}")
         self.lbl_preview_status.show()
+        show_toast(self.window(), f"{prefix}：{saved.get('name')}")
 
     # ---------------------------------------------------------------- 高级创建
     # ---------------------------------------------------------------- 分步创建

@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .excel_service import write_class_summary, write_score_sheet
 from .report_renderer import render_report, render_teaching_report
+from .transitions import AnimatedDialog
 
 REPORT_KEYS = (
     ("project_overview", "项目概述"),
@@ -46,7 +46,7 @@ REPORT_KEYS = (
 )
 
 
-class GradingResultDialog(QDialog):
+class GradingResultDialog(AnimatedDialog):
     def __init__(self, result: dict, context: dict | None = None, parent=None) -> None:
         super().__init__(parent)
         self.result = dict(result or {})
@@ -67,7 +67,7 @@ class GradingResultDialog(QDialog):
 
     # ---------------------------------------------------------------- UI
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        root = QVBoxLayout(self._body)
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(12)
 

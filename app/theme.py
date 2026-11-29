@@ -222,7 +222,8 @@ QPushButton#NavButton {
 }
 QPushButton#NavButton:hover { background: $hover; color: $text; }
 QPushButton#NavButton:checked {
-    background: $primary_soft;
+    /* 选中底由侧栏滑动指示器（widgets.SlidingIndicator）绘制，这里保持透明 */
+    background: transparent;
     color: $text;
     font-weight: 600;
 }

@@ -4,7 +4,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,9 +16,10 @@ from PySide6.QtWidgets import (
 
 from .template_fields import mode_label
 from .template_store import TemplateStore
+from .transitions import AnimatedDialog, dismiss_widget
 
 
-class TemplateManagerDialog(QDialog):
+class TemplateManagerDialog(AnimatedDialog):
     edit_requested = Signal(dict)
 
     def __init__(self, store: TemplateStore, config=None, parent=None) -> None:
@@ -44,7 +44,7 @@ class TemplateManagerDialog(QDialog):
         self.refresh()
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        root = QVBoxLayout(self._body)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(12)
 
@@ -213,7 +213,9 @@ class TemplateManagerDialog(QDialog):
         btn_delete = QPushButton("删除")
         btn_delete.setObjectName("Ghost")
         btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_delete.clicked.connect(lambda: self._delete(template))
+        btn_delete.clicked.connect(
+            lambda _=False, t=template, c=card: self._delete(t, c)
+        )
         top.addWidget(btn_delete)
         lay.addLayout(top)
 
@@ -240,7 +242,7 @@ class TemplateManagerDialog(QDialog):
         self.edit_requested.emit(template)
         self.accept()
 
-    def _delete(self, template: dict) -> None:
+    def _delete(self, template: dict, card: QWidget | None = None) -> None:
         answer = QMessageBox.question(
             self,
             "删除模板",
@@ -253,4 +255,8 @@ class TemplateManagerDialog(QDialog):
         if template_id and template_id == self._current_id() and self.config is not None:
             self.config.set("app.grade_template_id", "")
             self.config.save()
-        self.refresh()
+        if card is not None and card.isVisible():
+            card.setEnabled(False)
+            dismiss_widget(card, on_finished=self.refresh)
+        else:
+            self.refresh()

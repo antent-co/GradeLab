@@ -10,6 +10,10 @@ import math
 from PySide6.QtCore import (
     Property,
     QEasingCurve,
+    QEvent,
+    QObject,
+    QParallelAnimationGroup,
+    QPoint,
     QPointF,
     QPropertyAnimation,
     QRectF,
@@ -30,7 +34,16 @@ from PySide6.QtGui import (
     QPixmap,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import transitions
 
 GLASS_LIGHT = {
     "track_off": "#d7dbe4",
@@ -637,6 +650,38 @@ class ModePill(QWidget):
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), label)
 
 
+class SlidingIndicator(QWidget):
+    """侧栏导航选中底：一块圆角玻璃。
+
+    自身不处理交互，几何由 ``transitions.slide_geometry()`` 驱动；放在导航
+    按钮下层，按钮背景透明，因此滑动时不会盖住文字。
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._fill = QColor("#ebeeF2")
+        self._border = QColor(0, 0, 0, 0)
+        self._radius = 12.0
+
+    def set_palette(self, fill: str, border: str = "", radius: float = 12.0) -> None:
+        self._fill = QColor(fill)
+        self._border = QColor(border) if border else QColor(0, 0, 0, 0)
+        self._radius = max(0.0, float(radius))
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self._border.alpha() > 0:
+            painter.setPen(QPen(self._border, 1))
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._fill)
+        painter.drawRoundedRect(rect, self._radius, self._radius)
+
+
 class NewTaskButton(QWidget):
     """侧栏「新建任务」按钮：DSH 风格的新建会话图标（气泡 + 加号）。"""
 
@@ -718,20 +763,410 @@ class NewTaskButton(QWidget):
         )
 
 
-def fade_in(widget: QWidget, duration: int = 180) -> None:
-    """控件淡入：用于消息与页面切换。"""
-    old = getattr(widget, "_fade_anim", None)
-    if old is not None:
-        old.stop()
+class Toast(QFrame):
+    """底部居中的轻反馈：进场淡入 + 上移，到时/被顶掉时淡出后退场。
 
-    effect = QGraphicsOpacityEffect(widget)
-    effect.setOpacity(0.0)
-    widget.setGraphicsEffect(effect)
-    anim = QPropertyAnimation(effect, b"opacity", widget)
-    anim.setDuration(duration)
-    anim.setStartValue(0.0)
-    anim.setEndValue(1.0)
-    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-    anim.finished.connect(lambda: widget.setGraphicsEffect(None))
-    anim.start()
-    widget._fade_anim = anim  # 持有引用，避免被回收
+    同时只保留一条；新 Toast 到来时旧的在 100ms 内快速退场，再进新的。
+    复用 ``QFrame#Card`` 玻璃底，不新增配色；不抢焦点、不挡鼠标。
+    视觉位置以内容区（``host.stack``）为锚点，父级仍是 ``root``。
+    """
+
+    closed = Signal(object)
+
+    def __init__(
+        self,
+        parent: QWidget,
+        text: str,
+        duration: int = 0,
+        anchor: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._duration = int(duration or transitions.TOAST_HOLD)
+        self._anchor = anchor
+        self._closing = False
+        self._finished = False
+        self._replacement: tuple[str, int] | None = None
+        self._target = QPoint(0, 0)
+        self._effect: QGraphicsOpacityEffect | None = None
+        self._group: QParallelAnimationGroup | None = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 0, 18, 0)
+        lay.setSpacing(0)
+
+        self.label = QLabel(self)
+        self.label.setObjectName("BubbleText")
+        metrics = self.label.fontMetrics()
+        shown = metrics.elidedText(
+            str(text), Qt.TextElideMode.ElideRight, transitions.TOAST_MAX_WIDTH - 64
+        )
+        self.label.setText(shown)
+        lay.addWidget(self.label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.setFixedHeight(transitions.TOAST_HEIGHT)
+        width = min(
+            transitions.TOAST_MAX_WIDTH,
+            max(160, metrics.horizontalAdvance(shown) + 48),
+        )
+        self.setFixedWidth(width)
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.dismiss)
+
+        parent.installEventFilter(self)
+
+    # -------------------------------------------------------------- 位置
+    def text(self) -> str:
+        return self.label.text()
+
+    def _place(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        left, top, width, height = 0, 0, parent.width(), parent.height()
+        anchor = self._anchor
+        if anchor is not None:
+            try:
+                origin = anchor.mapTo(parent, QPoint(0, 0))
+                left, top = origin.x(), origin.y()
+                width, height = anchor.width(), anchor.height()
+            except RuntimeError:
+                anchor = None
+        x = left + max(0, (width - self.width()) // 2)
+        y = top + height - self.height() - transitions.TOAST_MARGIN
+        x = min(max(0, x), max(0, parent.width() - self.width()))
+        y = min(max(0, y), max(0, parent.height() - self.height()))
+        self._target = QPoint(x, y)
+        self.move(x, y)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.parentWidget() and event.type() == QEvent.Type.Resize:
+            if not self._closing and self._group is None:
+                self._place()
+        return super().eventFilter(obj, event)
+
+    # -------------------------------------------------------------- 进出场
+    def enter(self) -> None:
+        self._place()
+        self.show()
+        self.raise_()
+
+        if not transitions.motion_enabled():
+            self.setGraphicsEffect(None)
+            self._timer.start(self._duration)
+            return
+
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(0.0)
+        self.setGraphicsEffect(effect)
+        self._effect = effect
+        self.move(self._target.x(), self._target.y() + transitions.TOAST_OFFSET)
+
+        group = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(effect, b"opacity", group)
+        fade.setDuration(transitions.TOAST_IN)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(transitions.ease_out())
+        group.addAnimation(fade)
+
+        slide = QPropertyAnimation(self, b"pos", group)
+        slide.setDuration(transitions.TOAST_IN)
+        slide.setStartValue(
+            QPoint(self._target.x(), self._target.y() + transitions.TOAST_OFFSET)
+        )
+        slide.setEndValue(self._target)
+        slide.setEasingCurve(transitions.ease_out())
+        group.addAnimation(slide)
+
+        group.finished.connect(self._entered)
+        self._group = group
+        group.start()
+
+    def _entered(self) -> None:
+        self._group = None
+        if self._effect is not None:
+            self._effect.setOpacity(1.0)
+        self._timer.start(self._duration)
+
+    def request_replacement(self, text: str, duration: int) -> None:
+        """被新 Toast 顶掉：记录替换内容，快速退场后由 ``_finish`` 进场。"""
+        self._replacement = (str(text), int(duration))
+        if not self._closing:
+            self.dismiss(quick=True)
+
+    def dismiss(self, quick: bool = False) -> None:
+        self._timer.stop()
+        if self._closing:
+            return
+        self._closing = True
+        if self._group is not None:
+            self._group.stop()
+            self._group.deleteLater()
+            self._group = None
+
+        if not transitions.motion_enabled():
+            self._finish()
+            return
+
+        out_duration = transitions.TOAST_REPLACE if quick else transitions.TOAST_OUT
+        effect = self._effect
+        if effect is None:
+            effect = QGraphicsOpacityEffect(self)
+            self.setGraphicsEffect(effect)
+            self._effect = effect
+        self._effect = effect
+
+        group = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(effect, b"opacity", group)
+        fade.setDuration(out_duration)
+        fade.setStartValue(effect.opacity())
+        fade.setEndValue(0.0)
+        fade.setEasingCurve(transitions.ease_in())
+        group.addAnimation(fade)
+
+        slide = QPropertyAnimation(self, b"pos", group)
+        slide.setDuration(out_duration)
+        slide.setStartValue(self.pos())
+        slide.setEndValue(
+            QPoint(self._target.x(), self._target.y() + transitions.TOAST_OFFSET_OUT)
+        )
+        slide.setEasingCurve(transitions.ease_in())
+        group.addAnimation(slide)
+
+        group.finished.connect(lambda: QTimer.singleShot(0, self._finish))
+        self._group = group
+        group.start()
+
+    def _finish(self) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        parent = self.parentWidget()
+        replacement = self._replacement
+        self._replacement = None
+        self._group = None
+        self.hide()
+        self.closed.emit(self)
+        if parent is not None and getattr(parent, "_toast", None) is self:
+            parent._toast = None
+        # 不在动画组 finished 里同步销毁；延后到下一次事件循环，
+        # 与 AnimatedDialog / dismiss_widget 的时序规则一致。
+        QTimer.singleShot(0, self.deleteLater)
+        if replacement is not None and parent is not None:
+            _spawn_toast(parent, replacement[0], replacement[1], self._anchor)
+
+
+def _spawn_toast(
+    parent: QWidget,
+    text: str,
+    duration: int,
+    anchor: QWidget | None = None,
+) -> Toast:
+    toast = Toast(parent, text, duration, anchor)
+    parent._toast = toast
+    toast.enter()
+    return toast
+
+
+def show_toast(host, text: str, duration: int = 0) -> Toast | None:
+    """在 ``host`` 的内容区底部弹一条 Toast；同屏只保留一条。
+
+    父级是 ``root``，定位锚点是 ``host.stack``（内容区），避免在整窗里偏左。
+    """
+    parent = getattr(host, "root", host)
+    if not isinstance(parent, QWidget):
+        return None
+    anchor = getattr(host, "stack", None)
+    if not isinstance(anchor, QWidget):
+        anchor = None
+    text = str(text or "").strip()
+    if not text:
+        return None
+    old = getattr(parent, "_toast", None)
+    if old is not None:
+        try:
+            old.request_replacement(text, int(duration or transitions.TOAST_HOLD))
+            return old
+        except RuntimeError:
+            parent._toast = None
+    return _spawn_toast(parent, text, int(duration or transitions.TOAST_HOLD), anchor)
+
+
+class HoverLift(QObject):
+    """可点击卡片的 hover 抬升：只动阴影，不动几何。
+
+    * 静息：offset (0,2)、blur 10、浅色 alpha 16 / 深色 30；
+    * hover：offset (0,6)、blur 22、浅色 alpha 34 / 深色 60；
+    * 160ms OutCubic；离开后先回静息，再延迟 200ms 摘掉 effect；
+    * 同一时刻只允许一张卡带阴影 effect。
+    """
+
+    _active: "HoverLift | None" = None
+
+    def __init__(self, widget: QWidget) -> None:
+        super().__init__(widget)
+        self.widget = widget
+        self._effect: QGraphicsDropShadowEffect | None = None
+        self._group: QParallelAnimationGroup | None = None
+        self._hovered = False
+        self._remove = QTimer(self)
+        self._remove.setSingleShot(True)
+        self._remove.setInterval(200)
+        self._remove.timeout.connect(self._drop)
+        widget.installEventFilter(self)
+        widget._hover_lift = self  # 持有 Python 引用，避免被回收
+
+    # ------------------------------------------------------------ 主题色
+    def _colors(self) -> tuple[QColor, QColor]:
+        window = self.widget.window()
+        mode = getattr(getattr(window, "root", None), "_theme", None)
+        if mode not in ("light", "dark"):
+            from . import theme
+
+            config = getattr(window, "config", None)
+            raw = str(config.get("theme.mode", "system")) if config is not None else "system"
+            mode = theme.resolve_mode(raw)
+        if mode == "dark":
+            return QColor(0, 0, 0, 30), QColor(0, 0, 0, 60)
+        return QColor(15, 17, 21, 16), QColor(15, 17, 21, 34)
+
+    # ------------------------------------------------------------ 交互
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.widget:
+            try:
+                if event.type() == QEvent.Type.Enter:
+                    self._enter()
+                elif event.type() == QEvent.Type.Leave:
+                    self._leave()
+            except RuntimeError:
+                # 控件 / effect 已被关闭反馈或刷新回收，忽略陈旧的 hover 事件
+                pass
+        return super().eventFilter(obj, event)
+
+    def _enter(self) -> None:
+        self._hovered = True
+        self._remove.stop()
+        previous = HoverLift._active
+        if previous is not None and previous is not self:
+            previous._force_drop()
+        HoverLift._active = self
+
+        if not transitions.motion_enabled():
+            return
+        if self._effect is None:
+            if self.widget.graphicsEffect() is not None:
+                return  # 已有常驻阴影（如输入框），不叠加
+            rest, _ = self._colors()
+            effect = QGraphicsDropShadowEffect(self.widget)
+            effect.setBlurRadius(10.0)
+            effect.setOffset(0.0, 2.0)
+            effect.setColor(rest)
+            self.widget.setGraphicsEffect(effect)
+            self._effect = effect
+        self._animate(hover=True)
+
+    def _leave(self) -> None:
+        self._hovered = False
+        if self._effect is None:
+            if HoverLift._active is self:
+                HoverLift._active = None
+            return
+        if not transitions.motion_enabled():
+            self._drop()
+            return
+        self._animate(hover=False)
+
+    def _force_drop(self) -> None:
+        self._hovered = False
+        self._remove.stop()
+        if HoverLift._active is self:
+            HoverLift._active = None
+        if self._group is not None:
+            self._group.stop()
+            self._group.deleteLater()
+            self._group = None
+        if self._effect is not None:
+            try:
+                if self.widget.graphicsEffect() is self._effect:
+                    self.widget.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+            self._effect = None
+
+    def _animate(self, hover: bool) -> None:
+        effect = self._effect
+        if effect is None:
+            return
+        if self._group is not None:
+            self._group.stop()
+            self._group.deleteLater()
+            self._group = None
+
+        rest, active = self._colors()
+        target_color = active if hover else rest
+        target_blur = 22.0 if hover else 10.0
+        target_offset = QPointF(0.0, 6.0) if hover else QPointF(0.0, 2.0)
+
+        group = QParallelAnimationGroup(self)
+        for prop, end in (
+            (b"blurRadius", target_blur),
+            (b"offset", target_offset),
+            (b"color", target_color),
+        ):
+            anim = QPropertyAnimation(effect, prop, group)
+            anim.setDuration(transitions.HOVER_DURATION)
+            anim.setStartValue(getattr(effect, prop.decode()))
+            anim.setEndValue(end)
+            anim.setEasingCurve(transitions.ease_out())
+            group.addAnimation(anim)
+
+        def _done() -> None:
+            if self._group is not group:
+                return
+            # 不在 finished 里 deleteLater 动画组；留着让下一次 _animate/_drop
+            # 在事件循环外统一回收（真实平台更稳）。
+            if not hover and not self._hovered:
+                self._remove.start(200)
+
+        group.finished.connect(_done)
+        group.start()
+        self._group = group
+
+    def _drop(self) -> None:
+        if self._hovered:
+            return
+        if HoverLift._active is self:
+            HoverLift._active = None
+        if self._group is not None:
+            self._group.stop()
+            self._group.deleteLater()
+            self._group = None
+        if self._effect is not None:
+            try:
+                if self.widget.graphicsEffect() is self._effect:
+                    self.widget.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+            self._effect = None
+
+
+def attach_hover_lift(widget: QWidget) -> HoverLift:
+    """给可点击卡片挂 hover 抬升；返回控制器（引用同时挂在 widget 上）。"""
+    return HoverLift(widget)
+
+
+def drop_hover_effects(root: QWidget) -> None:
+    """页面隐藏 / 窗口关闭时收掉所有 hover 阴影，避免 effect 与动画残留。"""
+    for lift in root.findChildren(HoverLift):
+        lift._force_drop()
+
+
+def fade_in(widget: QWidget, duration: int = 180) -> None:
+    """控件淡入：用于消息气泡等小控件（实现与「减少动画」判断见 transitions）。"""
+    from .transitions import fade_in as _fade_in
+
+    _fade_in(widget, duration)

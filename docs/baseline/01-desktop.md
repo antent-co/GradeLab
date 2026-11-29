@@ -738,6 +738,44 @@ GET /api/job/<id> → {status, done, total, message, results[{name,score,level,c
 | P2 | 模板/HTML 来自模型或网络，靠正则清洗 + WebEngine 限制兜底；若未来放开远程资源，需重新评估 |
 | P2 | `QDesktopServices.openUrl` 打开用户/记录中的任意本地路径（记录来自本机，风险低） |
 
+### 7.8 动效与对话框生命周期（2026-11-29 新增，真实平台必看）
+
+**现象**：带进 / 退场动画的 `QDialog`（`transitions.AnimatedDialog`）在关闭动画结束、对话框被销毁后，进程直接以 `0xC0000409`（STATUS_STACK_BUFFER_OVERRUN / fail-fast）退出；`QT_QPA_PLATFORM=offscreen` 的探针完全正常，`compileall` 也发现不了。
+
+**触发条件（最小复现）**：
+
+1. `AnimatedDialog.exec()` 显示对话框并播放 `QPropertyAnimation` / `QParallelAnimationGroup` 进 / 退场；
+2. 退出动画的 `QParallelAnimationGroup.finished` 回调里执行 `self._exit_group.deleteLater()`；
+3. `exec()` 返回后，调用方局部变量出作用域，PySide 销毁对话框；
+4. 事件循环下一轮处理被延后删除的动画组时，访问已被父对象回收的动画状态 → 访问冲突。
+
+不触发的情况：动画组不 `deleteLater`、只随对话框一起销毁；或关闭时直接 `done()` 不走动画。离屏平台因为窗口销毁 / 合成路径与真实 Windows 不同，这个析构顺序不会发生，所以离屏探针“全绿”不代表安全。
+
+**正确做法**（`app/transitions.py::AnimatedDialog._finish` 内已留注释）：
+
+- 动画组、`QPropertyAnimation` 一律作为对话框（或页面级 `StaggerRunner`）的子对象，随父对象回收；
+- **不要**在 `finished` 回调里 `deleteLater` 动画组 / 动画对象；需要摘 `QGraphicsEffect` 时用 `QTimer.singleShot(0, ...)` 推到下一次事件循环；
+- 同理适用于 Toast、错峰 runner、hover 阴影：动画对象只移除 Python 引用，不主动销毁。
+
+**同类时序点（2026-11-29 复核后一并加固）**：
+
+| 位置 | 原写法（风险） | 现写法 |
+|---|---|---|
+| `widgets.py::Toast._finish` | 退出动画 `group.finished` 直接连 `_finish`，内部 `self.deleteLater()` | `finished` 只 `QTimer.singleShot(0, self._finish)`；`_finish` 内 `deleteLater` 也延后一轮 |
+| `transitions.py::dismiss_widget` | `group.finished` 内同步摘 effect 并 `on_finished()`（调用方会 refresh 删卡片） | `finished` 只调度 `QTimer.singleShot(0, _after)`；effect 摘除与列表重建都在下一轮事件循环 |
+| `transitions.py::StaggerRunner` | 完成后在 `finished` 里 `deleteLater` 动画 | 只把动画移出活动列表；下一次 `start/cancel` 在事件循环外统一回收 |
+| `widgets.py::HoverLift` | 离开动画结束即删 effect | 延迟 200ms 由定时器摘除；新 hover 先 `_force_drop` 旧 effect |
+
+**为什么离屏探针不复现**：`QT_QPA_PLATFORM=offscreen` 不创建真实 Windows 窗口的销毁 / 合成路径，析构顺序与真实窗口不同；仓库探针又需要保持对象引用来断言属性，因此覆盖不到“exec 返回后局部变量出作用域 → 事件循环再处理动画组”的时序。**离屏全绿只能证明属性与像素，不能证明窗口析构安全。**
+
+**验证要求**：涉及 `AnimatedDialog`、Toast、`dismiss_widget`、错峰 / hover 的改动，除离屏 `tests/motion_probe.py` 外，必须做一次真实窗口冒烟，至少各 3 轮：
+
+1. 弹窗 `exec()` → 关闭 → 局部变量出作用域 → 事件循环再跑 ≥500ms；
+2. Toast 连发 → 到期自动清理 → 再触发；
+3. `dismiss_widget` + `on_finished` 重建列表 → 容器销毁。
+
+以上均不得出现 `0xC0000409`。
+
 ---
 
 ## 8. 改动后如何验证

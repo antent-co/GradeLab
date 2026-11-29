@@ -7,7 +7,6 @@ from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .submission_inspector import SubmissionPreview
+from .transitions import AnimatedDialog
 from .workers import PreviewScanWorker
 
 KIND_ORDER = ("code", "doc", "sheet", "image", "binary", "build")
@@ -40,7 +40,7 @@ KIND_NAME = {
 }
 
 
-class SubmissionPreviewDialog(QDialog):
+class SubmissionPreviewDialog(AnimatedDialog):
     def __init__(self, workspace: str, students: list[dict], parent=None) -> None:
         super().__init__(parent)
         self.workspace = str(workspace)
@@ -56,7 +56,7 @@ class SubmissionPreviewDialog(QDialog):
 
     # ---------------------------------------------------------------- UI
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        root = QVBoxLayout(self._body)
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(12)
 

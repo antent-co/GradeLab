@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
 from ..report_renderer import safe_filename
 from ..result_dialog import GradingResultDialog
 from ..store import ProjectStore
+from ..transitions import StaggerRunner, dismiss_widget
+from ..widgets import HoverLift, drop_hover_effects, show_toast
 
 SORT_LABELS = {
     "time_desc": "时间（最新优先）",
@@ -41,6 +43,9 @@ class HistoryPage(QWidget):
         self.sort_key = "time_desc"
         self._multi = False
         self._selected: set[str] = set()
+        self._stagger = StaggerRunner(self)
+        self._content_sig: tuple | None = None
+        self._staggered_sig: tuple | None = None
         self._build_ui()
         self.refresh()
 
@@ -121,6 +126,7 @@ class HistoryPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        self._stagger.cancel()
         while self.list_layout.count() > 1:
             item = self.list_layout.takeAt(0)
             widget = item.widget()
@@ -147,6 +153,12 @@ class HistoryPage(QWidget):
         else:
             records.sort(key=lambda r: str(r.get("created_at", "")), reverse=True)
 
+        self._content_sig = (
+            tuple(str(record.get("id", "")) for record in records),
+            bool(keyword),
+            len(records),
+        )
+
         if not records:
             self.multi_bar.hide()
             empty = QLabel("还没有批改记录，去「主页」开始第一次批改吧。")
@@ -164,12 +176,42 @@ class HistoryPage(QWidget):
             self.list_layout.insertWidget(index, self._build_card(record))
             index += 1
 
+    def on_page_entered(self) -> None:
+        """翻页回调：内容签名变化才错峰；搜索/局部刷新不会走到这里。"""
+        if not self.isVisible() or self.search.text().strip():
+            return
+        sig = self._content_sig
+        if sig is None or sig == self._staggered_sig:
+            return
+        cards = []
+        for index in range(self.list_layout.count()):
+            widget = self.list_layout.itemAt(index).widget()
+            if (
+                isinstance(widget, QFrame)
+                and widget.objectName() == "Card"
+                and widget.isVisible()
+            ):
+                cards.append(widget)
+            if len(cards) >= 6:
+                break
+        self._stagger.start(cards)
+        self._staggered_sig = sig
+
+    def cancel_motion(self) -> None:
+        self._stagger.cancel()
+        drop_hover_effects(self)
+
+    def hideEvent(self, event) -> None:
+        self.cancel_motion()
+        super().hideEvent(event)
+
     def _build_card(self, record: dict) -> QFrame:
         card = QFrame()
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
         lay.setContentsMargins(16, 13, 16, 13)
         lay.setSpacing(7)
+        HoverLift(card)
         card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         card.customContextMenuRequested.connect(
             lambda pos, r=record, c=card: self._card_menu(c, pos, r)
@@ -216,7 +258,10 @@ class HistoryPage(QWidget):
 
         delete = QPushButton("删除")
         delete.setObjectName("Ghost")
-        delete.clicked.connect(lambda _=False, r=record: self._delete(r))
+        delete.clicked.connect(
+            lambda _=False, r=record, c=card: self._delete(r, c)
+        )
+        btns.addWidget(delete)
         btns.addWidget(delete)
 
         lay.addLayout(btns)
@@ -348,7 +393,7 @@ class HistoryPage(QWidget):
         else:
             QMessageBox.warning(self, "路径不存在", path or "记录中没有该路径")
 
-    def _delete(self, record: dict) -> None:
+    def _delete(self, record: dict, card: QWidget | None = None) -> None:
         answer = QMessageBox.question(
             self,
             "删除记录",
@@ -359,4 +404,9 @@ class HistoryPage(QWidget):
             record_id = str(record.get("id", ""))
             self.store.delete(record_id)
             self._selected.discard(record_id)
-            self.refresh()
+            if card is not None and card.isVisible():
+                card.setEnabled(False)
+                dismiss_widget(card, on_finished=self.refresh)
+            else:
+                self.refresh()
+            show_toast(self.window(), "已删除记录")

@@ -38,3 +38,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# 探针/离屏运行残留的本地回退目录
+data/
