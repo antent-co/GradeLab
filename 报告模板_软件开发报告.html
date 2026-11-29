@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>软件开发报告 - {{software_name}}</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --primary-light: #e0e7ff;
+            --bg-color: #f3f4f6;
+            --card-bg: rgba(255, 255, 255, 0.85);
+            --text-main: #111827;
+            --text-sub: #6b7280;
+            --border: #f3f4f6;
+            --shadow-sm: 0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.03);
+            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.05), 0 2px 4px -1px rgba(0,0,0,0.03);
+            --shadow-lg: 0 20px 25px -5px rgba(0,0,0,0.05), 0 10px 10px -5px rgba(0,0,0,0.02);
+        }
+        
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-color);
+            background-image: radial-gradient(#e5e7eb 1px, transparent 1px);
+            background-size: 20px 20px;
+            color: var(--text-main);
+            margin: 0;
+            padding: 40px 20px;
+            line-height: 1.6;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .container {
+            max-width: 960px;
+            margin: 0 auto;
+        }
+
+        /* 顶部信息区 - 毛玻璃/高级质感 */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: stretch;
+            margin-bottom: 32px;
+            background: var(--card-bg);
+            backdrop-filter: blur(10px);
+            border-radius: 24px;
+            box-shadow: var(--shadow-lg);
+            border: 1px solid rgba(255, 255, 255, 0.6);
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* 左侧内容区 */
+        .header-left {
+            padding: 40px;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        .header-left h1 {
+            font-size: 32px;
+            margin: 0 0 8px;
+            color: var(--text-main);
+            letter-spacing: -0.5px;
+            font-weight: 800;
+        }
+
+        .header-left .subtitle {
+            color: var(--primary);
+            font-size: 15px;
+            font-weight: 500;
+            margin: 0 0 24px 0;
+            letter-spacing: 0.5px;
+        }
+        
+        /* 人员信息网格 - 极致对齐 */
+        .student-info {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px 24px;
+            font-size: 14px;
+            color: var(--text-main);
+        }
+
+        .student-info div {
+            display: flex;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 8px;
+        }
+
+        .student-info span {
+            color: var(--text-sub);
+            display: inline-block;
+            width: 75px;
+            flex-shrink: 0;
+            font-size: 13px;
+            font-weight: 500;
+        }
+        
+        /* 右侧总分区 - 视觉焦点 */
+        .header-right {
+            background: linear-gradient(135deg, #ffffff 0%, #f9fafb 100%);
+            padding: 40px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-width: 220px;
+            border-left: 1px dashed #e5e7eb;
+            position: relative;
+        }
+
+        .score-label {
+            font-size: 13px;
+            color: var(--text-sub);
+            margin-bottom: 4px;
+            font-weight: 600;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+        }
+
+        .score-value {
+            font-size: 80px;
+            font-weight: 900;
+            line-height: 1;
+            letter-spacing: -2px;
+            transition: all 0.3s ease;
+        }
+
+        /* 总分动态颜色与光晕 */
+        .score-red { color: #ef4444; text-shadow: 0 4px 20px rgba(239, 68, 68, 0.3); } 
+        .score-yellow { color: #f59e0b; text-shadow: 0 4px 20px rgba(245, 158, 11, 0.3); } 
+        .score-green { color: #10b981; text-shadow: 0 4px 20px rgba(16, 185, 129, 0.3); } 
+        .score-bright-green { color: #059669; text-shadow: 0 4px 25px rgba(5, 150, 105, 0.5); } 
+        .score-gold { color: #eab308; text-shadow: 0 0 25px rgba(234, 179, 8, 0.6); } 
+
+        /* 分数标准图例 */
+        .score-rules {
+            margin-top: 16px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            justify-content: center;
+            max-width: 180px;
+        }
+
+        .rule-tag {
+            font-size: 10px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: bold;
+            color: white;
+            opacity: 0.85;
+        }
+        
+        /* 卡片通用样式 */
+        .section-card {
+            background: var(--card-bg);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 32px 40px;
+            margin-bottom: 24px;
+            box-shadow: var(--shadow-md);
+            border: 1px solid rgba(255, 255, 255, 0.6);
+        }
+
+        .section-title {
+            display: flex;
+            align-items: center;
+            font-size: 20px;
+            font-weight: 700;
+            margin-bottom: 24px;
+            color: var(--text-main);
+        }
+
+        .score-badge {
+            margin-left: auto;
+            background: #f3f4f6;
+            color: var(--text-sub);
+            padding: 4px 14px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .score-badge strong {
+            color: var(--primary);
+            font-size: 16px;
+        }
+
+        /* 数据信息面板 */
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+            margin-bottom: 24px;
+            background: rgba(249, 250, 251, 0.6);
+            padding: 20px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+
+        .info-item {
+            font-size: 14px;
+            color: var(--text-sub);
+        }
+
+        .info-item strong {
+            color: var(--text-main);
+            font-weight: 600;
+            display: inline-block;
+            width: 90px;
+        }
+
+        .content-block {
+            margin-bottom: 24px;
+        }
+
+        .content-block h4 {
+            margin: 0 0 12px 0;
+            color: var(--text-main);
+            font-size: 15px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .content-block h4::before {
+            content: "";
+            display: inline-block;
+            width: 4px;
+            height: 16px;
+            background: var(--primary);
+            border-radius: 2px;
+        }
+
+        .content-block p {
+            margin: 0;
+            font-size: 14px;
+            color: #4b5563;
+            line-height: 1.8;
+            background: transparent;
+        }
+
+        /* 评价列表样式 */
+        .eval-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .eval-list li {
+            position: relative;
+            padding: 12px 16px 12px 36px;
+            margin-bottom: 12px;
+            font-size: 14px;
+            background: #f9fafb;
+            border-radius: 8px;
+            color: #4b5563;
+            border-left: 3px solid transparent;
+        }
+
+        .eval-list li.highlight {
+            border-left-color: var(--primary);
+        }
+
+        .eval-list li.improve {
+            border-left-color: #f59e0b;
+        }
+
+        .eval-list li::before {
+            content: "✓";
+            position: absolute;
+            left: 14px;
+            top: 13px;
+            color: var(--primary);
+            font-weight: bold;
+        }
+
+        .eval-list li.improve::before {
+            content: "↻";
+            color: #f59e0b;
+        }
+
+        .eval-list li strong {
+            color: var(--text-main);
+            margin-right: 8px;
+        }
+
+        /* =========================================
+           打印/导出 PDF 专用样式
+           这里实现了你的要求：隐藏分数图例
+           ========================================= */
+        @media print {
+            body { 
+                background: white; 
+                padding: 0; 
+                background-image: none;
+            }
+            .header, .section-card { 
+                box-shadow: none; 
+                border: 1px solid #e5e7eb; 
+                break-inside: avoid; 
+                background: white;
+            }
+            /* 核心：打印时隐藏分数标准提示 */
+            .score-rules {
+                display: none !important; 
+            }
+            .score-value {
+                text-shadow: none !important; /* 打印时去除发光效果，防墨水溢出 */
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- 头部信息 -->
+        <div class="header">
+            <div class="header-left">
+                <h1>{{software_name}}</h1>
+                <p class="subtitle">{{software_subtitle}}</p>
+                <div class="student-info">
+                    <div><span>姓 名：</span>{{student_name}}</div>
+                    <div><span>学 号：</span>{{student_id}}</div>
+                    <div><span>班 级：</span>{{student_class}}</div>
+                    <div><span>项目主题：</span>{{project_topic}}</div>
+                </div>
+            </div>
+            <div class="header-right">
+                <div class="score-label">总分</div>
+                <!-- score_color_class 由 Python 端根据分数计算后传入 -->
+                <div class="score-value {{score_color_class}}">{{total_score}}</div>
+                
+                <!-- 分数标准（仅网页预览显示，打印时隐藏） -->
+                <div class="score-rules">
+                    <span class="rule-tag" style="background:#ef4444;">&lt;60</span>
+                    <span class="rule-tag" style="background:#f59e0b;">60-79</span>
+                    <span class="rule-tag" style="background:#10b981;">80-89</span>
+                    <span class="rule-tag" style="background:#059669;">90-99</span>
+                    <span class="rule-tag" style="background:#eab308;">100</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 0. 项目概览 -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>项目概览</span>
+            </div>
+            <div class="content-block">
+                <h4>项目概述</h4>
+                <p>{{project_overview}}</p>
+            </div>
+            <div class="content-block">
+                <h4>背景与目标</h4>
+                <p>{{project_background}}</p>
+            </div>
+        </div>
+
+        <!-- 1. 软件功能分析 (40分) -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>软件功能分析</span>
+                <span class="score-badge"><strong>{{feature_score}}</strong> / 40</span>
+            </div>
+            <div class="info-grid">
+                <div class="info-item"><strong>软件类型：</strong>{{software_type}}</div>
+                <div class="info-item"><strong>技术栈：</strong>{{tech_stack}}</div>
+                <div class="info-item" style="grid-column: span 2;"><strong>软件主题：</strong>{{software_theme}}</div>
+            </div>
+            <div class="content-block">
+                <h4>主要功能</h4>
+                <p>{{main_features}}</p>
+            </div>
+            <div class="content-block">
+                <h4>功能模块</h4>
+                <p>{{feature_modules}}</p>
+            </div>
+            <div class="content-block">
+                <h4>功能评价</h4>
+                <ul class="eval-list">
+                    <li class="highlight"><strong>亮点：</strong>{{feature_highlights}}</li>
+                    <li class="improve"><strong>改进点：</strong>{{feature_improvements}}</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- 2. 技术实现 -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>技术实现</span>
+            </div>
+            <div class="content-block">
+                <h4>技术架构</h4>
+                <p>{{tech_architecture}}</p>
+            </div>
+            <div class="content-block">
+                <h4>关键实现</h4>
+                <p>{{core_implementation}}</p>
+            </div>
+            <div class="content-block">
+                <h4>代码质量</h4>
+                <p>{{code_quality}}</p>
+            </div>
+        </div>
+
+        <!-- 3. 构建、测试与安全 -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>构建、测试与安全</span>
+            </div>
+            <div class="content-block">
+                <h4>构建与运行</h4>
+                <p>{{build_deploy}}</p>
+            </div>
+            <div class="content-block">
+                <h4>测试与稳定性</h4>
+                <p>{{testing_quality}}</p>
+            </div>
+            <div class="content-block">
+                <h4>安全与健壮性</h4>
+                <p>{{security_quality}}</p>
+            </div>
+            <div class="content-block">
+                <h4>难点与创新</h4>
+                <p>{{innovation}}</p>
+            </div>
+        </div>
+
+        <!-- 4. 软件实用性 (40分) -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>软件实用性</span>
+                <span class="score-badge"><strong>{{utility_score}}</strong> / 40</span>
+            </div>
+            <div class="info-grid">
+                <div class="info-item"><strong>适用范围：</strong>{{target_scope}}</div>
+                <div class="info-item"><strong>预计人群：</strong>{{target_audience}}</div>
+            </div>
+            <div class="content-block">
+                <h4>实用性评价</h4>
+                <ul class="eval-list">
+                    <li class="highlight"><strong>亮点：</strong>{{utility_highlights}}</li>
+                    <li class="improve"><strong>改进点：</strong>{{utility_improvements}}</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- 5. 软件UI设计 (20分) -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>软件UI设计</span>
+                <span class="score-badge"><strong>{{ui_score}}</strong> / 20</span>
+            </div>
+            <div class="content-block">
+                <h4>软件外观描述</h4>
+                <p>{{ui_appearance}}</p>
+            </div>
+            <div class="content-block">
+                <h4>UI设计评价</h4>
+                <p>{{ui_evaluation}}</p>
+            </div>
+        </div>
+
+        <!-- 6. 总结与展望 -->
+        <div class="section-card">
+            <div class="section-title">
+                <span>总结与展望</span>
+            </div>
+            <div class="content-block">
+                <h4>综合评语</h4>
+                <p>{{comment}}</p>
+            </div>
+            <div class="content-block">
+                <h4>总结与展望</h4>
+                <p>{{summary_outlook}}</p>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

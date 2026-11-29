@@ -4,9 +4,9 @@
 
 - 界面：Python + PySide6（Qt Widgets），液态玻璃风格、背景缓慢流动、深/浅色主题
 - 批改：DeepSeek 默认接口，也可接入任意 OpenAI 兼容接口；模型只接收文本，不接触文件系统
-- 打包：PyInstaller（单文件 exe）+ Inno Setup（安装包）
+- 打包：PyInstaller（onedir）+ Inno Setup（安装包 / 便携版）
 
-当前版本：**0.9.2**
+当前版本：**V1.0.1Beta**
 
 ---
 
@@ -56,12 +56,14 @@ Python 3.11 · PySide6（Qt Widgets / QPainter / Qt WebEngine） · openpyxl · 
 | 双模式 | 主页胶囊按钮切换「工程批改 / 教学批改」，背景色调与底栏选项随之变化 |
 | 工程批改 | 按功能 40 / 实用性 40 / UI 20 三维评分，生成软件设计报告 |
 | 教学批改 | 可额外提供考卷、参考答案，按题号逐项给分并生成教学版报告 |
-| 批量批改 | 每个学生一份，自动识别学号、姓名、班级 |
-| 报告 | 个人报告 PNG 写入该学生提交所在目录；报告版式自适应内容高度 |
+| 批量批改 | 每个学生一份，自动识别学号、姓名、班级；批改时显示进度卡片，支持暂停 / 继续 |
+| 批改结果 | 批改完成后逐人查看分数、等级、状态、评语、分项与报告要点；按需导出成绩单 Excel、总成绩单与 PNG 报告 |
+| 作业预览 | 批改前按学生查看类型、工程识别、文件清单、文本与 OCR；支持搜索、统计卡片、工程分析页与一键复制 |
+| 报告 | 全方位项目报告 PNG：概览、功能模块、技术实现、工程质量、实用性、UI、总结与展望；版式自适应内容高度 |
 | 成绩单 | 按模板填充，无模板时生成标准成绩单；另生成含排名与统计的全班总成绩单 |
 | 名单 | 从 xlsx / csv 读取；表格无法识别时可调用 API 转写；也可自动发现「学生名单」文件 |
 | 可选材料 | 评分规则、考卷、参考答案、成绩单模板、H5 报告模板 |
-| 历史项目 | 搜索、排序、打开成绩单/总成绩单/工作区、删除记录 |
+| 历史项目 | 搜索、排序、查看批改详情、打开工作区；右键菜单支持删除、多选、取消，可批量删除 |
 | 主题 | 深色 / 浅色 / 跟随系统；字体大小、显示大小、字体颜色、背景颜色、背景图片 |
 | 背景图片 | 支持 png / jpg / jpeg / webp / bmp / gif，按窗口比例铺满并居中裁切 |
 
@@ -71,11 +73,25 @@ Python 3.11 · PySide6（Qt Widgets / QPainter / Qt WebEngine） · openpyxl · 
 
 ### 可读取的文件
 
-- 代码：`.py .java .kt .c .h .cpp .cs .js .ts .vue .go .rs .php .rb .swift .sql .html .css .json .xml .yml .yaml .toml .ipynb` 等
+- 源码：`.py .c .h .cpp .cc .hpp .java .kt .cs .js .ts .vue .go .rs .swift .php .rb .sql .html .css .json .xml .yml .yaml .toml .ipynb .asm .s .vb .fs .scala .groovy .pl .r .sol .vhd .ino` 等
+- 构建与工程配置：`Makefile`、`CMakeLists.txt`、`build.gradle(.kts)`、`settings.gradle(.kts)`、`AndroidManifest.xml`、`gradle.properties`、`libs.versions.toml`、`proguard-rules.pro`、`package.json`、`pom.xml`、`Cargo.toml`、`go.mod`、`*.sln`、`*.csproj`、`*.vcxproj`、`*.props`、`*.rc`、`*.spec`、`*.iss`、`*.nsi`、`*.pro`、`*.cmake`、`*.gradle` 等
+- 可执行文件：`.exe .dll`，用 PE 静态分析读取架构、GUI/Console、.NET/原生、是否签名与导入 DLL，不解包、不运行
+- 压缩包：`.zip`、`.tar`、`.tar.gz`、`.tgz`；加密 zip 会先尝试用压缩包名称、同目录与包内 txt/md 中的密码解压，找不到密码则跳过该压缩包。`.rar` / `.7z` 暂不支持
 - 文档：`.txt .md .docx .pdf`
 - 表格：`.xlsx .xlsm .csv`
 
 PDF 依赖文本层；扫描件（纯图片 PDF）无法提取文字，会提示读取失败。
+
+### 工程识别
+
+批改前会在本地生成一段工程摘要，随提交内容一起交给模型，预览界面也会显示：
+
+- 工程类型：Android、C/C++、.NET / Windows、Python、Web 前端、Java / Kotlin、构建配置、Windows 可执行程序
+- 构建系统：Gradle、CMake、Make、MSBuild / Visual Studio、qmake、Maven、Cargo、Go Modules、npm、PyInstaller、Inno Setup、NSIS、WiX
+- 框架 / 技术栈：Android SDK、Jetpack Compose、Kotlin、Qt、OpenCV、WPF、WinForms、React / Next、Vue、Flask、Django、FastAPI
+- Android 工程：包名、minSdk / targetSdk、Activity / Service / Receiver / Provider 数量、权限、Gradle 关键配置与主要依赖
+- 入口文件：`main.c`、`MainActivity.kt`、`Program.cs`、`main.py` 等
+- 可执行文件：架构、子系统、.NET / 原生、EXE / DLL、签名状态、导入 DLL、体积
 
 ### 目录结构 A：一人一个文件夹
 
@@ -124,9 +140,9 @@ python main.py
 1. 主页选择模式（工程 / 教学）。
 2. 点「工作区」选择学生提交所在目录（教学模式显示为「作答目录」）。
 3. 点「名单」导入学生名单（可跳过，程序会尝试自动识别）。
-4. 按需选择底栏可选项：成绩单 / 报告单开关、成绩单模板、评分规则、考卷、参考答案、H5 报告模板。
+4. 按需选择底栏可选项：成绩单模板、评分规则、考卷、参考答案、报告单模板。
 5. 在输入框描述批改要求（Ctrl + Enter 发送），开始批改。
-6. 完成后可打开成绩单、总成绩单或工作区；左上角「新建任务」清空对话重新开始。
+6. 批改完成后自动打开「批改结果」，逐人查看详情，并按需导出成绩单 Excel、全班总成绩单或 PNG 报告单。
 
 ---
 
@@ -151,7 +167,8 @@ build.bat
 
 产物：
 
-- `dist/GradeLab.exe`：单文件免安装版
+- `dist/GradeLab/GradeLab.exe`：免安装版（onedir，需连同 `_internal` 目录一起使用）
+- `dist/GradeLab-<版本>-Portable.zip`：免安装便携包
 - `dist/GradeLab-Setup-<版本>.exe`：安装包（当前用户安装到 `%LOCALAPPDATA%\Programs\GradeLab`，含开始菜单快捷方式，可选桌面快捷方式，自带卸载程序）
 
 生成安装包需要 Inno Setup 6；未安装时可执行：
@@ -180,9 +197,12 @@ winget install JRSoftware.InnoSetup
 student_id  student_name  student_class  total_score  score_color_class  level  comment
 project_topic
 software_name  software_subtitle  software_type  tech_stack  software_theme
-main_features  feature_highlights  feature_improvements
+project_overview  project_background
+main_features  feature_modules  feature_highlights  feature_improvements
+tech_architecture  core_implementation  code_quality
+build_deploy  testing_quality  security_quality  innovation
 target_scope  target_audience  utility_highlights  utility_improvements
-ui_appearance  ui_evaluation
+ui_appearance  ui_evaluation  summary_outlook
 feature_score  utility_score  ui_score
 ```
 
@@ -264,6 +284,8 @@ GradeLab.exe --render-report 报告模板_软件开发报告.html out.png
 
 ## 版本
 
+- 1.0.1 Beta：设置页新增「关于」卡片，提供 GitHub 仓库 / Release 入口并可从 GitHub 拉取最新版本判断是否为旧版本；安卓端同步加入同一入口与检查更新，设置内页切换加入淡入淡出动画
+- 0.97：新增「模板」页（AI 引导创建成绩报告单模板、H5 预览、管理模板、导入自定义 HTML）；新增局域网批改 Beta（Web 界面、注册登录、访问口令、文件管理、压缩包自动解压）；Web 端适配手机 / 平板；修复 Zip Slip 解压越界；安装包体积从 215 MB 降到约 129 MB
 - 0.9.2：背景缓慢流动、模式切换改变背景色调、主题支持自定义背景图片（含 GIF）；修复平铺提交的分组、名单自动识别与总成绩单姓名错乱问题
 - 0.9.1：支持「学号_姓名_题名」平铺提交
 - 0.9.0：双模式（工程/教学）、模式胶囊、新建任务、教学版报告

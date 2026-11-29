@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 构建产物
+build/
+dist/
+版本合集/
+
+# 安卓构建缓存与机器本地配置
+androidstudio/build/
+androidstudio/.gradle/
+androidstudio/.kotlin/
+androidstudio/local.properties
+
+# Android 签名文件（不要提交）
+androidstudio/keystore.properties
+androidstudio/*.jks
+androidstudio/*.keystore
+
+# 第三方参考工程（不属于本项目，禁止提交）
+deepseek-harness-dsh-*/
+deepseek-harness-dsh-*.zip
+
+# 测试与示例数据（含学生信息）
+测试数据/
+学生.rar
+.smartgrader/
+成绩单_*.xlsx
+全班总成绩单_*.xlsx
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

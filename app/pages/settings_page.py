@@ -1,0 +1,1016 @@
+"""设置页：API 设置、主题设置、进阶主题设置"""
+from __future__ import annotations
+
+from pathlib import Path
+import time
+
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..config import (
+    APP_VERSION,
+    DEFAULT_DEEPSEEK_BASE,
+    DEFAULT_DEEPSEEK_MODEL,
+    Config,
+)
+from ..contract import GRADING_JSON_SCHEMA, TABLE_PARSE_SYSTEM
+from ..lan_server import lan_server
+from ..llm_client import LLMError, request_candidates, resolve_api_config
+from .. import theme as theme_module
+from ..update_check import GITHUB_REPO_URL, GITHUB_RELEASES_URL, is_newer
+from ..workers import ApiTestWorker, UpdateCheckWorker
+
+
+class SettingsPage(QWidget):
+    theme_changed = Signal()
+
+    def __init__(self, config: Config, parent=None) -> None:
+        super().__init__(parent)
+        self.config = config
+        self.test_worker: ApiTestWorker | None = None
+        self._update_worker: UpdateCheckWorker | None = None
+        self._syncing = False
+
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(self.config.save)
+
+        self._gate_restart_timer = QTimer(self)
+        self._gate_restart_timer.setSingleShot(True)
+        self._gate_restart_timer.timeout.connect(self._restart_lan)
+
+        self._gate_tick_timer = QTimer(self)
+        self._gate_tick_timer.setInterval(1000)
+        self._gate_tick_timer.timeout.connect(self._tick_gate_label)
+        self._gate_tick_timer.start()
+
+        self._build_ui()
+        self._sync_from_config()
+
+    # ------------------------------------------------------------------ UI
+    def _section(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("SectionTitle")
+        return label
+
+    def _field(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("FieldLabel")
+        return label
+
+    def _card(self) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        return card, lay
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 22, 28, 18)
+        root.setSpacing(14)
+
+        title = QLabel("设置")
+        title.setObjectName("PageTitle")
+        subtitle = QLabel("配置模型接口与界面外观")
+        subtitle.setObjectName("PageSub")
+        root.addWidget(title)
+        root.addWidget(subtitle)
+
+        scroll = QScrollArea()
+        scroll.setObjectName("SettingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        body = QWidget()
+        content = QVBoxLayout(body)
+        content.setContentsMargins(0, 0, 6, 0)
+        content.setSpacing(14)
+        content.addWidget(self._build_api_card())
+        content.addWidget(self._build_lan_card())
+        content.addWidget(self._build_theme_card())
+        content.addWidget(self._build_about_card())
+        content.addStretch(1)
+
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+        root.addLayout(self._build_bottom_bar())
+
+    def _build_api_card(self) -> QFrame:
+        card, lay = self._card()
+        lay.addWidget(self._section("API 设置"))
+
+        hint = QLabel("默认使用 DeepSeek 官方接口，也可接入任意 OpenAI 兼容接口。")
+        hint.setObjectName("Muted")
+        lay.addWidget(hint)
+
+        self.rb_deepseek = QRadioButton("使用 DeepSeek 默认 API")
+        self.rb_custom = QRadioButton("使用自定义 API（OpenAI 兼容）")
+        group = QButtonGroup(self)
+        group.addButton(self.rb_deepseek)
+        group.addButton(self.rb_custom)
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        row.addWidget(self.rb_deepseek)
+        row.addWidget(self.rb_custom)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        self.deepseek_box = QWidget()
+        grid = QGridLayout(self.deepseek_box)
+        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(1, 1)
+
+        self.ed_ds_key = QLineEdit()
+        self.ed_ds_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.ed_ds_key.setPlaceholderText("sk-...")
+        self.ed_ds_base = QLineEdit()
+        self.ed_ds_model = QLineEdit()
+
+        grid.addWidget(self._field("API Key"), 0, 0)
+        grid.addWidget(self.ed_ds_key, 0, 1)
+        grid.addWidget(self._field("接口地址"), 1, 0)
+        grid.addWidget(self.ed_ds_base, 1, 1)
+        grid.addWidget(self._field("模型名称"), 2, 0)
+        grid.addWidget(self.ed_ds_model, 2, 1)
+
+        model_hint = QLabel("deepseek-flash（快、便宜，默认）　deepseek-v4-pro（更强，成本更高）")
+        model_hint.setObjectName("Muted")
+        grid.addWidget(model_hint, 3, 1)
+        lay.addWidget(self.deepseek_box)
+
+        self.custom_box = QWidget()
+        grid2 = QGridLayout(self.custom_box)
+        grid2.setContentsMargins(0, 4, 0, 0)
+        grid2.setHorizontalSpacing(12)
+        grid2.setVerticalSpacing(8)
+        grid2.setColumnStretch(1, 1)
+
+        self.ed_cu_base = QLineEdit()
+        self.ed_cu_base.setPlaceholderText("https://your-host/v1")
+        self.ed_cu_model = QLineEdit()
+        self.ed_cu_model.setPlaceholderText("model-name")
+        self.ed_cu_key = QLineEdit()
+        self.ed_cu_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.ed_cu_key.setPlaceholderText("sk-...")
+
+        grid2.addWidget(self._field("接口地址"), 0, 0)
+        grid2.addWidget(self.ed_cu_base, 0, 1)
+        grid2.addWidget(self._field("模型名称"), 1, 0)
+        grid2.addWidget(self.ed_cu_model, 1, 1)
+        grid2.addWidget(self._field("API Key"), 2, 0)
+        grid2.addWidget(self.ed_cu_key, 2, 1)
+        lay.addWidget(self.custom_box)
+
+        self.lbl_endpoint = QLabel("")
+        self.lbl_endpoint.setObjectName("Caption")
+        self.lbl_endpoint.setWordWrap(True)
+        lay.addWidget(self.lbl_endpoint)
+
+        test_row = QHBoxLayout()
+        test_row.setSpacing(12)
+        self.btn_contract = QPushButton("查看 API 契约")
+        self.btn_contract.setObjectName("Ghost")
+        self.btn_contract.clicked.connect(self._show_contract)
+        test_row.addWidget(self.btn_contract)
+
+        self.btn_test = QPushButton("测试连接")
+        self.btn_test.setObjectName("Ghost")
+        self.btn_test.clicked.connect(self._test_api)
+        test_row.addWidget(self.btn_test)
+        self.lbl_test = QLabel("")
+        self.lbl_test.setObjectName("Muted")
+        self.lbl_test.setWordWrap(True)
+        test_row.addWidget(self.lbl_test, 1)
+        lay.addLayout(test_row)
+
+        self.rb_deepseek.toggled.connect(self._update_provider_boxes)
+        self.rb_custom.toggled.connect(self._update_provider_boxes)
+
+        self.ed_ds_key.textChanged.connect(self._on_api_changed)
+        self.ed_ds_base.textChanged.connect(self._on_api_changed)
+        self.ed_ds_model.textChanged.connect(self._on_api_changed)
+        self.ed_cu_base.textChanged.connect(self._on_api_changed)
+        self.ed_cu_model.textChanged.connect(self._on_api_changed)
+        self.ed_cu_key.textChanged.connect(self._on_api_changed)
+        return card
+
+    def _build_lan_card(self) -> QFrame:
+        card, lay = self._card()
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(self._section("局域网批改"))
+        badge = QLabel("Beta")
+        badge.setObjectName("Caption")
+        badge.setStyleSheet(
+            "color: #a96411; background: rgba(201, 122, 22, 0.14);"
+            " border-radius: 7px; padding: 1px 7px; font-weight: 600;"
+        )
+        header.addWidget(badge)
+        header.addStretch(1)
+        lay.addLayout(header)
+
+        hint = QLabel(
+            "以本机为主机，把批改网页发布到局域网。可设置访问口令，"
+            "访客通过口令后才能注册 / 登录；账号之间的批改数据互不相通。"
+            "这是 Beta 功能，请只在可信网络内开启。"
+        )
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        self.chk_lan = QCheckBox("启用局域网批改（Beta）")
+        self.chk_lan.toggled.connect(self._on_lan_toggle)
+        lay.addWidget(self.chk_lan)
+
+        port_row = QHBoxLayout()
+        port_row.setSpacing(10)
+        port_row.addWidget(self._field("端口"))
+        self.sp_lan_port = QSpinBox()
+        self.sp_lan_port.setRange(1024, 65535)
+        self.sp_lan_port.setValue(8765)
+        self.sp_lan_port.setFixedWidth(110)
+        self.sp_lan_port.valueChanged.connect(self._on_lan_port)
+        port_row.addWidget(self.sp_lan_port)
+        port_hint = QLabel("默认 8765，被占用时换一个")
+        port_hint.setObjectName("Caption")
+        port_row.addWidget(port_hint)
+        port_row.addStretch(1)
+        lay.addLayout(port_row)
+
+        self.chk_lan_gate = QCheckBox("启用访问口令（通过后才能登录 / 注册）")
+        self.chk_lan_gate.toggled.connect(self._on_lan_gate)
+        lay.addWidget(self.chk_lan_gate)
+
+        gate_row = QHBoxLayout()
+        gate_row.setSpacing(10)
+        gate_row.addWidget(self._field("口令方式"))
+        self.cmb_gate_mode = QComboBox()
+        self.cmb_gate_mode.addItem("动态（按间隔自动变化）", "dynamic")
+        self.cmb_gate_mode.addItem("静态（自己固定设置）", "static")
+        self.cmb_gate_mode.setFixedWidth(220)
+        self.cmb_gate_mode.currentIndexChanged.connect(self._on_gate_mode)
+        gate_row.addWidget(self.cmb_gate_mode)
+        gate_row.addStretch(1)
+        lay.addLayout(gate_row)
+
+        interval_row = QHBoxLayout()
+        interval_row.setSpacing(10)
+        interval_row.addWidget(self._field("口令轮换"))
+        self.sp_gate_interval = QSpinBox()
+        self.sp_gate_interval.setRange(10, 9999)
+        self.sp_gate_interval.setValue(60)
+        self.sp_gate_interval.setSuffix(" 秒")
+        self.sp_gate_interval.setFixedWidth(140)
+        self.sp_gate_interval.valueChanged.connect(self._on_gate_interval)
+        interval_row.addWidget(self.sp_gate_interval)
+        interval_hint = QLabel("动态口令每隔多少秒变化一次")
+        interval_hint.setObjectName("Caption")
+        interval_row.addWidget(interval_hint)
+        interval_row.addStretch(1)
+        lay.addLayout(interval_row)
+
+        self.ed_gate_code = QLineEdit()
+        self.ed_gate_code.setMaxLength(32)
+        self.ed_gate_code.setPlaceholderText("静态口令，例如 gradelab2026")
+        self.ed_gate_code.editingFinished.connect(self._on_gate_code)
+        lay.addWidget(self.ed_gate_code)
+
+        self.lbl_gate_current = QLabel("")
+        self.lbl_gate_current.setObjectName("Caption")
+        self.lbl_gate_current.setWordWrap(True)
+        self.lbl_gate_current.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        lay.addWidget(self.lbl_gate_current)
+
+        self.chk_lan_share = QCheckBox(
+            "允许访客复用本机 API Key（服务端加密保存，不下发浏览器）"
+        )
+        self.chk_lan_share.toggled.connect(self._on_lan_share)
+        lay.addWidget(self.chk_lan_share)
+
+        addr_row = QHBoxLayout()
+        addr_row.setSpacing(10)
+        addr_row.addWidget(self._field("访问地址"))
+        self.lbl_lan_addr = QLabel("未启用")
+        self.lbl_lan_addr.setObjectName("Muted")
+        self.lbl_lan_addr.setWordWrap(True)
+        self.lbl_lan_addr.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        addr_row.addWidget(self.lbl_lan_addr, 1)
+        self.btn_lan_copy = QPushButton("复制")
+        self.btn_lan_copy.setObjectName("Ghost")
+        self.btn_lan_copy.setEnabled(False)
+        self.btn_lan_copy.clicked.connect(self._copy_lan_addr)
+        addr_row.addWidget(self.btn_lan_copy)
+        lay.addLayout(addr_row)
+
+        self.lbl_lan_status = QLabel("")
+        self.lbl_lan_status.setObjectName("Caption")
+        self.lbl_lan_status.setWordWrap(True)
+        lay.addWidget(self.lbl_lan_status)
+        return card
+
+    # ------------------------------------------------------------- 局域网
+    def refresh_lan_state(self) -> None:
+        self._refresh_lan_ui()
+
+    def _refresh_lan_ui(self) -> None:
+        gate_on = bool(self.config.get("lan.gate", True))
+        gate_mode = str(self.config.get("lan.gate_mode", "dynamic") or "dynamic")
+        self.cmb_gate_mode.setEnabled(gate_on)
+        self.sp_gate_interval.setEnabled(gate_on and gate_mode == "dynamic")
+        self.ed_gate_code.setVisible(gate_on and gate_mode == "static")
+        if not gate_on:
+            self.lbl_gate_current.setText(
+                "访问口令已关闭：局域网内任何人都能直接注册 / 登录。"
+            )
+        elif lan_server.running and lan_server.current_gate_code():
+            code = lan_server.current_gate_code()
+            if gate_mode == "dynamic":
+                remaining = max(
+                    0,
+                    lan_server.gate_interval
+                    - int(time.time()) % max(1, lan_server.gate_interval),
+                )
+                self.lbl_gate_current.setText(
+                    f"当前访问口令：{code}　{remaining} 秒后自动变化"
+                )
+            else:
+                self.lbl_gate_current.setText(f"当前访问口令：{code}")
+        elif gate_mode == "static":
+            code = str(self.config.get("lan.gate_code", "") or "").strip()
+            self.lbl_gate_current.setText(
+                "静态口令：" + code
+                if code
+                else "静态口令为空，开启后会临时改用动态口令。"
+            )
+        else:
+            self.lbl_gate_current.setText(
+                "动态口令：开启局域网后按设定间隔自动变化。"
+            )
+
+        if lan_server.running:
+            self.lbl_lan_addr.setText(lan_server.address())
+            self.lbl_lan_status.setText("运行中 · 同一局域网内用浏览器打开上面的地址")
+            self.btn_lan_copy.setEnabled(True)
+        else:
+            self.lbl_lan_addr.setText("未启用")
+            self.lbl_lan_status.setText("开启后本机成为主机；关闭后局域网无法访问")
+            self.btn_lan_copy.setEnabled(False)
+
+    def _on_lan_toggle(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        if checked:
+            try:
+                lan_server.start(self.config, self.sp_lan_port.value())
+            except OSError as exc:
+                self._syncing = True
+                self.chk_lan.setChecked(False)
+                self._syncing = False
+                self.config.set("lan.enabled", False)
+                self._save_timer.start(300)
+                self._refresh_lan_ui()
+                QMessageBox.warning(
+                    self, "无法启动", f"端口可能被占用，换一个端口再试：{exc}"
+                )
+                return
+            self.config.set("lan.enabled", True)
+        else:
+            lan_server.stop()
+            self.config.set("lan.enabled", False)
+        self._save_timer.start(300)
+        self._refresh_lan_ui()
+
+    def _on_lan_port(self, value: int) -> None:
+        self.config.set("lan.port", int(value))
+        if self._syncing:
+            return
+        self._save_timer.start(300)
+        if lan_server.running:
+            lan_server.stop()
+            try:
+                lan_server.start(self.config, int(value))
+            except OSError as exc:
+                QMessageBox.warning(self, "端口被占用", f"换一个端口再试：{exc}")
+            self._refresh_lan_ui()
+
+    def _on_lan_share(self, checked: bool) -> None:
+        self.config.set("lan.share_key", bool(checked))
+        self._save_timer.start(300)
+
+    def _on_lan_gate(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        self.config.set("lan.gate", bool(checked))
+        self._save_timer.start(300)
+        self._restart_lan()
+        self._refresh_lan_ui()
+
+    def _on_gate_mode(self) -> None:
+        if self._syncing:
+            return
+        mode = str(self.cmb_gate_mode.currentData() or "dynamic")
+        self.config.set("lan.gate_mode", mode)
+        self._save_timer.start(300)
+        self._restart_lan()
+        self._refresh_lan_ui()
+
+    def _on_gate_interval(self, value: int) -> None:
+        if self._syncing:
+            return
+        self.config.set("lan.gate_interval", int(value))
+        self._save_timer.start(300)
+        self._gate_restart_timer.start(500)
+
+    def _tick_gate_label(self) -> None:
+        """动态口令每秒刷新一次显示。"""
+        if not lan_server.running:
+            return
+        if not bool(self.config.get("lan.gate", True)):
+            return
+        if str(self.config.get("lan.gate_mode", "dynamic")) != "dynamic":
+            return
+        code = lan_server.current_gate_code()
+        if not code:
+            return
+        interval = max(1, lan_server.gate_interval)
+        remaining = interval - int(time.time()) % interval
+        self.lbl_gate_current.setText(f"当前访问口令：{code}　{remaining} 秒后自动变化")
+
+    def _on_gate_code(self) -> None:
+        if self._syncing:
+            return
+        self.config.set("lan.gate_code", self.ed_gate_code.text().strip())
+        self._save_timer.start(300)
+        self._restart_lan()
+        self._refresh_lan_ui()
+
+    def _restart_lan(self) -> None:
+        """口令设置改动后重启一次，让新口令生效（动态口令会重新生成）。"""
+        if not lan_server.running:
+            return
+        lan_server.stop()
+        try:
+            lan_server.start(self.config, int(self.sp_lan_port.value()))
+        except OSError as exc:
+            QMessageBox.warning(self, "无法重启", f"端口可能被占用：{exc}")
+
+    def _copy_lan_addr(self) -> None:
+        address = lan_server.address()
+        if address:
+            QApplication.clipboard().setText(address)
+            self.lbl_lan_status.setText("已复制到剪贴板：" + address)
+
+    def _build_about_card(self) -> QFrame:
+        card, lay = self._card()
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(self._section("关于"))
+        header.addStretch(1)
+        lay.addLayout(header)
+
+        hint = QLabel(f"GradeLab V{APP_VERSION}　·　开源仓库与版本检查")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        btn_repo = QPushButton("GitHub 仓库")
+        btn_repo.setObjectName("Ghost")
+        btn_repo.clicked.connect(lambda: self._open_url(GITHUB_REPO_URL))
+        row.addWidget(btn_repo)
+
+        btn_release = QPushButton("查看 Release")
+        btn_release.setObjectName("Ghost")
+        btn_release.clicked.connect(lambda: self._open_url(GITHUB_RELEASES_URL))
+        row.addWidget(btn_release)
+
+        self.btn_update = QPushButton("检查更新")
+        self.btn_update.setObjectName("Primary")
+        self.btn_update.clicked.connect(self._check_update)
+        row.addWidget(self.btn_update)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        self.lbl_update = QLabel("")
+        self.lbl_update.setObjectName("Caption")
+        self.lbl_update.setWordWrap(True)
+        self.lbl_update.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        lay.addWidget(self.lbl_update)
+        return card
+
+    def _open_url(self, url: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _check_update(self) -> None:
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        self.btn_update.setEnabled(False)
+        self.lbl_update.setText("正在检查 GitHub 最新 Release…")
+        worker = UpdateCheckWorker(self)
+        worker.succeeded.connect(self._on_update_found)
+        worker.failed.connect(self._on_update_error)
+        worker.finished.connect(lambda: self.btn_update.setEnabled(True))
+        self._update_worker = worker
+        worker.start()
+
+    def _on_update_found(self, data: dict) -> None:
+        tag = str(data.get("tag_name") or "")
+        url = str(data.get("html_url") or GITHUB_RELEASES_URL)
+        if is_newer(tag, APP_VERSION):
+            self.lbl_update.setText(
+                f"发现新版本 {tag}（当前 V{APP_VERSION}）：{url}"
+            )
+        else:
+            self.lbl_update.setText(
+                f"已是最新版本（当前 V{APP_VERSION}，最新 Release {tag or '未知'}）"
+            )
+
+    def _on_update_error(self, message: str) -> None:
+        self.lbl_update.setText(f"检查更新失败：{message}")
+
+    def _build_theme_card(self) -> QFrame:
+        card, lay = self._card()
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(self._section("主题设置"))
+        header.addStretch(1)
+        self.btn_reset_theme = QPushButton("恢复默认主题")
+        self.btn_reset_theme.setObjectName("Chip")
+        self.btn_reset_theme.clicked.connect(self._reset_theme)
+        header.addWidget(self.btn_reset_theme)
+        lay.addLayout(header)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(24)
+        self.rb_dark = QRadioButton("深色")
+        self.rb_light = QRadioButton("浅色")
+        self.rb_system = QRadioButton("跟随系统")
+        group = QButtonGroup(self)
+        for rb in (self.rb_dark, self.rb_light, self.rb_system):
+            group.addButton(rb)
+            mode_row.addWidget(rb)
+            rb.toggled.connect(self._on_theme_changed)
+        mode_row.addStretch(1)
+        lay.addLayout(mode_row)
+
+        divider = QFrame()
+        divider.setObjectName("Divider")
+        lay.addWidget(divider)
+
+        lay.addWidget(self._section("进阶主题设置"))
+
+        font_row = QHBoxLayout()
+        font_row.setSpacing(12)
+        font_row.addWidget(self._field("字体大小"))
+        self.sl_font = QSlider(Qt.Orientation.Horizontal)
+        self.sl_font.setRange(12, 22)
+        self.sl_font.setSingleStep(1)
+        self.sl_font.valueChanged.connect(self._on_font_size)
+        font_row.addWidget(self.sl_font, 1)
+        self.lbl_font = QLabel("14 px")
+        self.lbl_font.setObjectName("Muted")
+        self.lbl_font.setFixedWidth(56)
+        font_row.addWidget(self.lbl_font)
+        lay.addLayout(font_row)
+
+        scale_row = QHBoxLayout()
+        scale_row.setSpacing(12)
+        scale_row.addWidget(self._field("显示大小"))
+        self.sl_scale = QSlider(Qt.Orientation.Horizontal)
+        self.sl_scale.setRange(80, 150)
+        self.sl_scale.setSingleStep(5)
+        self.sl_scale.valueChanged.connect(self._on_scale)
+        scale_row.addWidget(self.sl_scale, 1)
+        self.lbl_scale = QLabel("100%")
+        self.lbl_scale.setObjectName("Muted")
+        self.lbl_scale.setFixedWidth(56)
+        scale_row.addWidget(self.lbl_scale)
+        lay.addLayout(scale_row)
+
+        image_row = QHBoxLayout()
+        image_row.setSpacing(12)
+        image_row.addWidget(self._field("背景图片"))
+        self.btn_bg_image = QPushButton("选择图片")
+        self.btn_bg_image.setObjectName("Ghost")
+        self.btn_bg_image.clicked.connect(self._choose_bg_image)
+        image_row.addWidget(self.btn_bg_image)
+        self.lbl_bg_image = QLabel("未设置")
+        self.lbl_bg_image.setObjectName("Muted")
+        self.lbl_bg_image.setWordWrap(True)
+        image_row.addWidget(self.lbl_bg_image, 1)
+        self.btn_bg_clear = QPushButton("清除")
+        self.btn_bg_clear.setObjectName("Ghost")
+        self.btn_bg_clear.clicked.connect(self._clear_bg_image)
+        image_row.addWidget(self.btn_bg_clear)
+        lay.addLayout(image_row)
+
+        row, self.btn_font_color, self.lbl_font_color = self._build_color_row(
+            "字体颜色", "theme.font_color"
+        )
+        lay.addLayout(row)
+        self._font_row = (self.btn_font_color, self.lbl_font_color)
+
+        row, self.btn_bg_color, self.lbl_bg_color = self._build_color_row(
+            "背景颜色", "theme.background_color"
+        )
+        lay.addLayout(row)
+        self._bg_row = (self.btn_bg_color, self.lbl_bg_color)
+        return card
+
+    def _build_color_row(self, title: str, key: str):
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        label = self._field(title)
+        label.setMinimumWidth(56)
+        row.addWidget(label)
+
+        swatch = QPushButton()
+        swatch.setFixedSize(48, 24)
+        swatch.setCursor(Qt.CursorShape.PointingHandCursor)
+        swatch.clicked.connect(lambda _=False, k=key, t=title: self._pick_color(k, t))
+        row.addWidget(swatch)
+
+        value = QLabel("默认")
+        value.setObjectName("Muted")
+        row.addWidget(value)
+        row.addStretch(1)
+
+        reset = QPushButton("重置")
+        reset.setObjectName("Ghost")
+        reset.clicked.connect(lambda _=False, k=key: self._reset_color(k))
+        row.addWidget(reset)
+
+        return row, swatch, value
+
+    def _build_bottom_bar(self) -> QHBoxLayout:
+        bar = QHBoxLayout()
+        bar.setSpacing(10)
+
+        self.btn_reset = QPushButton("恢复全部设置")
+        self.btn_reset.setObjectName("Ghost")
+        self.btn_reset.clicked.connect(self._reset_all)
+        bar.addWidget(self.btn_reset)
+
+        hint = QLabel("修改即时生效并自动保存")
+        hint.setObjectName("Muted")
+        bar.addWidget(hint)
+        bar.addStretch(1)
+
+        self.btn_save = QPushButton("保存设置")
+        self.btn_save.setObjectName("Primary")
+        self.btn_save.clicked.connect(self._save_now)
+        bar.addWidget(self.btn_save)
+        return bar
+
+    # ------------------------------------------------------------- helpers
+    def _sync_from_config(self) -> None:
+        self._syncing = True
+        try:
+            provider = str(self.config.get("api.provider", "deepseek") or "deepseek")
+            if provider == "custom":
+                self.rb_custom.setChecked(True)
+            else:
+                self.rb_deepseek.setChecked(True)
+            self._update_provider_boxes()
+
+            self.ed_ds_key.setText(str(self.config.get("api.deepseek_api_key", "") or ""))
+            self.ed_ds_base.setText(
+                str(self.config.get("api.deepseek_base_url", "") or DEFAULT_DEEPSEEK_BASE)
+            )
+            self.ed_ds_model.setText(
+                str(self.config.get("api.deepseek_model", "") or DEFAULT_DEEPSEEK_MODEL)
+            )
+            self.ed_cu_base.setText(str(self.config.get("api.custom_base_url", "") or ""))
+            self.ed_cu_model.setText(str(self.config.get("api.custom_model", "") or ""))
+            self.ed_cu_key.setText(str(self.config.get("api.custom_api_key", "") or ""))
+
+            mode = str(self.config.get("theme.mode", "system") or "system")
+            if mode == "dark":
+                self.rb_dark.setChecked(True)
+            elif mode == "light":
+                self.rb_light.setChecked(True)
+            else:
+                self.rb_system.setChecked(True)
+
+            self.sl_font.setValue(int(self.config.get("theme.font_size", 14) or 14))
+            self.lbl_font.setText(f"{self.sl_font.value()} px")
+            self.sl_scale.setValue(int(self.config.get("theme.ui_scale", 100) or 100))
+            self.lbl_scale.setText(f"{self.sl_scale.value()}%")
+
+            self.sp_lan_port.setValue(int(self.config.get("lan.port", 8765) or 8765))
+            self.chk_lan_share.setChecked(bool(self.config.get("lan.share_key", True)))
+            self.chk_lan_gate.setChecked(bool(self.config.get("lan.gate", True)))
+            gate_mode = str(self.config.get("lan.gate_mode", "dynamic") or "dynamic")
+            index = self.cmb_gate_mode.findData(gate_mode)
+            self.cmb_gate_mode.setCurrentIndex(index if index >= 0 else 0)
+            self.ed_gate_code.setText(str(self.config.get("lan.gate_code", "") or ""))
+            self.sp_gate_interval.setValue(
+                int(self.config.get("lan.gate_interval", 60) or 60)
+            )
+            self.chk_lan.setChecked(bool(self.config.get("lan.enabled", False)))
+        finally:
+            self._syncing = False
+        self._refresh_swatches()
+        self._refresh_bg_image()
+        self._update_endpoint_hint()
+        self._refresh_lan_ui()
+
+    def _refresh_swatches(self) -> None:
+        mode = str(self.config.get("theme.mode", "system") or "system")
+        palette = theme_module.PALETTES[theme_module.resolve_mode(mode)]
+
+        for key, (swatch, value_label), fallback in (
+            (
+                "theme.font_color",
+                self._font_row,
+                palette["text"],
+            ),
+            (
+                "theme.background_color",
+                self._bg_row,
+                palette["bg"],
+            ),
+        ):
+            color = str(self.config.get(key, "") or "")
+            shown = color or fallback
+            swatch.setStyleSheet(
+                f"QPushButton {{ background: {shown}; border: 1px solid {palette['border']};"
+                f" border-radius: 6px; }}"
+            )
+            value_label.setText(color.upper() if color else "默认")
+
+    def _update_provider_boxes(self, *_args) -> None:
+        custom = self.rb_custom.isChecked()
+        self.custom_box.setVisible(custom)
+        self.deepseek_box.setVisible(not custom)
+        self.config.set("api.provider", "custom" if custom else "deepseek")
+        self._save_timer.start(400)
+        self._update_endpoint_hint()
+
+    def _update_endpoint_hint(self) -> None:
+        if self.rb_custom.isChecked():
+            base = self.ed_cu_base.text().strip()
+        else:
+            base = self.ed_ds_base.text().strip() or DEFAULT_DEEPSEEK_BASE
+        if not base:
+            self.lbl_endpoint.setText("实际请求地址：未填写接口地址")
+            return
+        self.lbl_endpoint.setText(f"实际请求地址：{request_candidates(base)[0]}")
+
+    def _on_api_changed(self, *_args) -> None:
+        if self._syncing:
+            return
+        self.config.set(
+            "api.provider", "custom" if self.rb_custom.isChecked() else "deepseek"
+        )
+        self.config.set("api.deepseek_api_key", self.ed_ds_key.text().strip())
+        self.config.set("api.deepseek_base_url", self.ed_ds_base.text().strip())
+        self.config.set("api.deepseek_model", self.ed_ds_model.text().strip())
+        self.config.set("api.custom_base_url", self.ed_cu_base.text().strip())
+        self.config.set("api.custom_model", self.ed_cu_model.text().strip())
+        self.config.set("api.custom_api_key", self.ed_cu_key.text().strip())
+        self._save_timer.start(400)
+        self._update_endpoint_hint()
+
+    def _on_theme_changed(self, *_args) -> None:
+        if self.rb_dark.isChecked():
+            mode = "dark"
+        elif self.rb_light.isChecked():
+            mode = "light"
+        elif self.rb_system.isChecked():
+            mode = "system"
+        else:
+            return
+        self.config.set("theme.mode", mode)
+        self._refresh_swatches()
+        self._save_timer.start(400)
+        self.theme_changed.emit()
+
+    def _on_font_size(self, value: int) -> None:
+        self.lbl_font.setText(f"{value} px")
+        self.config.set("theme.font_size", value)
+        self._save_timer.start(400)
+        self.theme_changed.emit()
+
+    def _on_scale(self, value: int) -> None:
+        self.lbl_scale.setText(f"{value}%")
+        self.config.set("theme.ui_scale", value)
+        self._save_timer.start(400)
+        self.theme_changed.emit()
+
+    def _pick_color(self, key: str, title: str) -> None:
+        current = str(self.config.get(key, "") or "")
+        mode = str(self.config.get("theme.mode", "system") or "system")
+        palette = theme_module.PALETTES[theme_module.resolve_mode(mode)]
+        initial = current or (palette["text"] if "font" in key else palette["bg"])
+        color = QColorDialog.getColor(QColor(initial), self, f"选择{title}")
+        if color.isValid():
+            self.config.set(key, color.name())
+            self._refresh_swatches()
+            self._save_timer.start(400)
+            self.theme_changed.emit()
+
+    def _reset_color(self, key: str) -> None:
+        self.config.set(key, "")
+        self._refresh_swatches()
+        self._save_timer.start(400)
+        self.theme_changed.emit()
+
+    def _choose_bg_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择背景图片",
+            "",
+            "图片 (*.png *.jpg *.jpeg *.webp *.bmp *.gif)",
+        )
+        if not path:
+            return
+        self.config.set("theme.background_image", path)
+        self._save_timer.start(400)
+        self._refresh_bg_image()
+        self.theme_changed.emit()
+
+    def _clear_bg_image(self) -> None:
+        self.config.set("theme.background_image", "")
+        self._save_timer.start(400)
+        self._refresh_bg_image()
+        self.theme_changed.emit()
+
+    def _refresh_bg_image(self) -> None:
+        path = str(self.config.get("theme.background_image", "") or "")
+        if path and Path(path).is_file():
+            self.lbl_bg_image.setText(Path(path).name)
+            self.lbl_bg_image.setToolTip(path)
+            self.btn_bg_clear.setEnabled(True)
+        else:
+            self.lbl_bg_image.setText("未设置")
+            self.lbl_bg_image.setToolTip(
+                "支持 png / jpg / webp / gif，按窗口比例自适应缩放"
+            )
+            self.btn_bg_clear.setEnabled(False)
+
+    # ---------------------------------------------------------------- test
+    def _show_contract(self) -> None:
+        text = (
+            "【批改接口：模型必须返回的 JSON 契约】\n"
+            + GRADING_JSON_SCHEMA
+            + "\n\n【表格转写提示词：Excel 无法识别时发给 API】\n"
+            + TABLE_PARSE_SYSTEM
+        )
+        dialog = QDialog(self)
+        dialog.setWindowTitle("API 契约与提示词")
+        dialog.resize(760, 560)
+        lay = QVBoxLayout(dialog)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        title = QLabel("可直接复制给 API 服务商 / 自定义接口使用")
+        title.setObjectName("Muted")
+        lay.addWidget(title)
+
+        editor = QPlainTextEdit()
+        editor.setPlainText(text)
+        editor.setReadOnly(True)
+        lay.addWidget(editor, 1)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        copy_btn = QPushButton("复制全部")
+        copy_btn.setObjectName("Primary")
+
+        def _copy() -> None:
+            QApplication.clipboard().setText(text)
+            copy_btn.setText("已复制")
+
+        copy_btn.clicked.connect(_copy)
+        close_btn = QPushButton("关闭")
+        close_btn.setObjectName("Ghost")
+        close_btn.clicked.connect(dialog.accept)
+        row.addWidget(copy_btn)
+        row.addWidget(close_btn)
+        lay.addLayout(row)
+
+        dialog.exec()
+
+    def _test_api(self) -> None:
+        if self.test_worker is not None:
+            return
+        self._on_api_changed()
+        try:
+            api = resolve_api_config(self.config)
+        except LLMError as exc:
+            self.lbl_test.setText(str(exc))
+            self.lbl_test.setProperty("state", "danger")
+            self._repolish(self.lbl_test)
+            return
+
+        self.btn_test.setEnabled(False)
+        self.lbl_test.setText("正在测试连接…")
+        self.lbl_test.setProperty("state", "normal")
+        self._repolish(self.lbl_test)
+
+        self.test_worker = ApiTestWorker(api)
+        self.test_worker.succeeded.connect(self._on_test_ok)
+        self.test_worker.failed.connect(self._on_test_fail)
+        self.test_worker.finished.connect(self._on_test_finished)
+        self.test_worker.start()
+
+    def _on_test_ok(self, reply: str) -> None:
+        self.lbl_test.setText(f"连接成功，模型返回：{reply}")
+        self.lbl_test.setProperty("state", "success")
+        self._repolish(self.lbl_test)
+
+    def _on_test_fail(self, message: str) -> None:
+        self.lbl_test.setText(f"连接失败：{message}")
+        self.lbl_test.setProperty("state", "danger")
+        self._repolish(self.lbl_test)
+
+    def _on_test_finished(self) -> None:
+        worker = self.test_worker
+        self.test_worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self.btn_test.setEnabled(True)
+
+    def _repolish(self, widget: QWidget) -> None:
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    # --------------------------------------------------------------- saving
+    def _save_now(self) -> None:
+        self._on_api_changed()
+        self.config.save()
+        self.btn_save.setText("已保存")
+        QTimer.singleShot(1500, lambda: self.btn_save.setText("保存设置"))
+
+    def _reset_theme(self) -> None:
+        """只重置主题相关设置，保留 API Key 等配置。"""
+        defaults = {
+            "mode": "system",
+            "font_size": 14,
+            "ui_scale": 100,
+            "font_color": "",
+            "background_color": "",
+            "background_image": "",
+        }
+        for key, value in defaults.items():
+            self.config.set(f"theme.{key}", value)
+        self.config.save()
+        self._sync_from_config()
+        self.theme_changed.emit()
+        self.lbl_test.setText("已恢复默认主题（API 配置保持不变）")
+        self.lbl_test.setProperty("state", "normal")
+        self._repolish(self.lbl_test)
+
+    def _reset_all(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "恢复全部设置",
+            "将清除 API Key、模型地址/名称、主题、工作区等全部设置，确定继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.config.reset()
+        self._sync_from_config()
+        self.theme_changed.emit()
+        self.lbl_test.setText("已恢复默认设置")
+        self.lbl_test.setProperty("state", "normal")
+        self._repolish(self.lbl_test)

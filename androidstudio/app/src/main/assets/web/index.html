@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GradeLab · 局域网批改（Beta）</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div class="backdrop"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i></div>
+
+<!-- 登录 -->
+<div id="loginView" class="login-wrap">
+  <div class="login-card">
+    <div class="row" style="justify-content:space-between">
+      <h1>GradeLab</h1>
+      <span class="tag">局域网 · Beta</span>
+    </div>
+    <p class="muted" style="margin-top:4px">登录后使用，账号之间的数据互不相通</p>
+
+    <div id="gateBox" class="hidden">
+      <p class="muted" style="margin-top:12px;line-height:1.7">
+        此页面已启用访问口令，请先向主机主人索取口令，通过后才能登录 / 注册。
+      </p>
+      <label class="field">访问口令</label>
+      <input id="gateCode" type="text" autocomplete="off" placeholder="请输入访问口令"
+             onkeydown="if(event.key==='Enter')submitGate()">
+      <div class="row" style="margin-top:16px">
+        <button class="primary" onclick="submitGate()">进入</button>
+        <span class="err" id="gateErr"></span>
+      </div>
+    </div>
+
+    <div id="authBox">
+      <div class="tabs">
+        <button id="tabLogin" class="on" onclick="setAuthTab('login')">登录</button>
+        <button id="tabRegister" onclick="setAuthTab('register')">注册</button>
+      </div>
+      <label class="field">用户名</label>
+      <input id="username" type="text" autocomplete="username" placeholder="2~24 位，中英文 / 数字 / 下划线">
+      <label class="field">密码</label>
+      <input id="password" type="password" autocomplete="current-password" placeholder="至少 6 位">
+      <div class="row" style="margin-top:16px">
+        <button class="primary" id="authBtn" onclick="submitAuth()">登录</button>
+        <span class="err" id="authErr"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 应用 -->
+<div id="shell" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand"><b>GradeLab</b><span class="ver">V1.0.1Beta</span></div>
+    <button class="newtask" onclick="newTask()"><span>＋ 新建任务</span></button>
+    <nav class="nav">
+      <button data-page="work" class="on" onclick="go('work')"><span>工作台</span></button>
+      <button data-page="templates" onclick="go('templates')"><span>报告单</span></button>
+      <button data-page="files" onclick="go('files')"><span>文件管理</span></button>
+      <button data-page="history" onclick="go('history')"><span>历史项目</span></button>
+      <button data-page="settings" onclick="go('settings')"><span>设置</span></button>
+    </nav>
+    <div class="flex1"></div>
+    <div class="api-line"><i id="apiDot"></i><span id="apiStatus">API 未配置</span></div>
+    <div class="side-ver">局域网批改 · Beta</div>
+  </aside>
+
+  <header class="mobilebar">
+    <div class="brand"><b>GradeLab</b><span class="ver">Beta</span></div>
+    <button class="newtask-m" onclick="newTask()">＋ 新建</button>
+  </header>
+
+  <main class="main">
+    <!-- 工作台 -->
+    <section id="page-work" class="page">
+      <div class="page-head">
+        <div>
+          <h1 id="modeTitle">工程批改</h1>
+          <p class="sub" id="modeSub">选择学生提交 → 描述要求 → 生成批改结果</p>
+        </div>
+        <button class="ghost" onclick="pickFiles()">选择学生文件</button>
+      </div>
+
+      <div class="hero">
+        <div class="pill" id="modePill">
+          <button data-mode="engineering" class="on" onclick="setMode('engineering')">工程批改</button>
+          <button data-mode="teaching" onclick="setMode('teaching')">教学批改</button>
+        </div>
+        <h2 id="heroTitle">开始一次工程批改</h2>
+        <p id="heroSub">每位学生上传一个文件，或上传 zip 压缩包（自动解压识别）</p>
+        <div class="presets" id="presets"></div>
+      </div>
+
+      <div class="card composer">
+        <textarea id="prompt" placeholder="描述批改要求，例如：按功能完整性 40 分、实用性 40 分、UI 设计 20 分评分，重点关注异常处理"></textarea>
+        <div class="chips">
+          <button class="chip" id="chipFiles" onclick="pickFiles()">学生文件：未选</button>
+          <button class="chip" id="chipZip" onclick="pickZip()">压缩包：未选</button>
+          <button class="chip" id="chipRoster" onclick="pickRoster()">名单：未导入</button>
+          <select class="chip" id="tplSelect" onchange="onTemplateChange()">
+            <option value="">报告单模板：系统默认</option>
+          </select>
+          <span class="spacer"></span>
+          <button class="send" id="sendBtn" onclick="startGrade()">→</button>
+        </div>
+        <div class="progress"><i id="bar"></i></div>
+        <div class="status" id="workStatus">准备就绪（不选文件时，直接批改「文件管理」里的目录）</div>
+      </div>
+
+      <div id="stats" class="stats hidden">
+        <div class="stat"><b id="statCount">0</b><span>批改份数</span></div>
+        <div class="stat"><b id="statAvg">—</b><span>平均分</span></div>
+        <div class="stat"><b id="statMax">—</b><span>最高分</span></div>
+        <div class="stat"><b id="statPass">—</b><span>及格率</span></div>
+      </div>
+
+      <div id="resultsCard" class="card hidden">
+        <div class="row between">
+          <h3>批改结果</h3>
+          <span class="muted" id="resultsMeta"></span>
+        </div>
+        <div id="results" class="results"></div>
+      </div>
+    </section>
+
+    <!-- 模板 -->
+    <section id="page-templates" class="page hidden">
+      <div class="page-head">
+        <div>
+          <h1>报告单模板</h1>
+          <p class="sub">只影响 PNG 报告单的版式与评语，不改变成绩单 Excel；网页端只读，可查看预览</p>
+        </div>
+        <button class="ghost" onclick="loadTemplates()">刷新</button>
+      </div>
+      <div id="tplGrid" class="tpl-grid" style="margin-top:18px"></div>
+    </section>
+
+    <!-- 文件管理 -->
+    <section id="page-files" class="page hidden">
+      <div class="page-head">
+        <div>
+          <h1>文件管理</h1>
+          <p class="sub">上传的压缩包会解压到这里，批改直接使用这个目录</p>
+        </div>
+        <div class="row">
+          <button class="ghost" onclick="openMkdir()">新建文件夹</button>
+          <button class="ghost" onclick="pickUploads()">上传文件</button>
+          <button class="ghost" onclick="loadFiles()">刷新</button>
+        </div>
+      </div>
+      <div id="fileCrumbs" class="crumbs"></div>
+      <div id="fileList" class="file-list"></div>
+      <p class="muted" id="fileStatus" style="margin-top:10px"></p>
+    </section>
+
+    <!-- 历史 -->
+    <section id="page-history" class="page hidden">
+      <div class="page-head">
+        <div>
+          <h1>历史项目</h1>
+          <p class="sub">只显示你自己的批改记录</p>
+        </div>
+        <button class="ghost" onclick="loadHistory()">刷新</button>
+      </div>
+      <div id="history" class="history" style="margin-top:18px"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="page-settings" class="page hidden">
+      <div class="page-head">
+        <div>
+          <h1>设置</h1>
+          <p class="sub">API Key、主题与账号</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:18px">
+        <h3>API Key</h3>
+        <p class="muted" id="keyHint" style="line-height:1.7"></p>
+        <div class="row" style="margin-top:10px">
+          <label class="radio"><input type="radio" name="keymode" value="host" onchange="syncKeyMode()"> 使用主机 Key</label>
+          <label class="radio"><input type="radio" name="keymode" value="own" onchange="syncKeyMode()"> 使用自己的 Key</label>
+        </div>
+        <div id="ownKeyBox" class="hidden" style="margin-top:8px">
+          <label class="field">我的 API Key</label>
+          <input id="ownKey" type="password" placeholder="sk-...">
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" onclick="saveKey()">保存</button>
+          <span class="muted" id="keyStatus"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>主题</h3>
+        <div class="row">
+          <label class="radio"><input type="radio" name="theme" value="light" onchange="setTheme('light')"> 浅色</label>
+          <label class="radio"><input type="radio" name="theme" value="dark" onchange="setTheme('dark')"> 深色</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>账号</h3>
+        <p class="muted">当前账号：<b id="who2"></b></p>
+        <button class="ghost" style="margin-top:12px" onclick="logout()">退出登录</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<input id="filePicker" type="file" multiple hidden onchange="onFilesPicked()">
+<input id="zipPicker" type="file" accept=".zip" hidden onchange="onZipPicked()">
+<input id="rosterPicker" type="file" accept=".xlsx,.xls,.csv" hidden onchange="onRosterPicked()">
+<input id="uploadPicker" type="file" multiple hidden onchange="onUploadsPicked()">
+<script src="/assets/app.js"></script>
+</body>
+</html>
