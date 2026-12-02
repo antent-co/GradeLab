@@ -400,6 +400,49 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
 }
 .grade-empty b { color: var(--text); font-size: 15px; }
 
+.my-submissions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.my-submission {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+.my-submission-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.my-submission-head b { font-size: 15px; color: var(--text); }
+.my-submission-meta,
+.my-submission-id {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.my-submission-id { color: var(--caption); font-size: 12px; }
+.my-submission-status {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: #eef1f6;
+  color: var(--muted);
+}
+.my-submission-status.status-received { background: #e8f7ee; color: #12805c; }
+.my-submission-status.status-covered { background: #eef3ff; color: #3564cc; }
+.my-submission-status.status-old { background: #f1f1f3; color: #61666b; }
+
 .grade-head {
   display: flex;
   align-items: baseline;

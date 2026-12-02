@@ -12,7 +12,7 @@ from typing import Any
 
 APP_NAME = "GradeLab"
 APP_ID = "SmartGrader"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
@@ -46,6 +46,10 @@ DEFAULTS: dict[str, Any] = {
         "mode": "engineering",
         "exam_path": "",
         "answer_path": "",
+    },
+    "grading": {
+        "risk_ai_review": True,
+        "risk_ai_sample": 10,
     },
     "lan": {
         "enabled": False,

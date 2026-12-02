@@ -19,8 +19,15 @@
     <p class="sub">数据来自当前工作区 <code id="workspaceName">—</code>；仅教师本机可访问。</p>
   </header>
 
+  <div class="auth-tabs admin-tabs" role="tablist">
+    <button id="tabSubmissions" class="auth-tab on" type="button" role="tab">提交记录</button>
+    <button id="tabGrades" class="auth-tab" type="button" role="tab">成绩与下发</button>
+    <button id="tabAccounts" class="auth-tab" type="button" role="tab">学生账号</button>
+  </div>
+
   <div id="adminError" class="error-box hidden" role="alert"></div>
 
+  <section id="submissionsTab" class="admin-tab-panel">
   <div class="admin-metrics">
     <div class="metric"><span>总人数</span><b id="sumPeople">—</b></div>
     <div class="metric"><span>总提交</span><b id="sumSubmissions">—</b></div>
@@ -86,7 +93,78 @@
     </table>
   </div>
   <p class="table-foot" id="tableFoot"></p>
-  <p class="foot">只读管理页；删除、恢复、批量操作暂未开放。此页仅本机可用，学生端看不到。</p>
+  <p class="foot">此页仅本机可用；学生端看不到。提交记录只读。</p>
+  </section>
+
+  <section id="gradesTab" class="admin-tab-panel hidden">
+    <div id="gradeError" class="error-box hidden" role="alert"></div>
+    <div id="gradeNotice" class="grade-notice hidden" role="status"></div>
+    <div class="toolbar grade-toolbar">
+      <input id="gradeSearch" type="text" placeholder="按姓名 / 学号 / 班级搜索" autocomplete="off">
+      <select id="gradeRiskFilter" class="select" aria-label="风险筛选">
+        <option value="all">全部风险</option>
+        <option value="normal">正常</option>
+        <option value="risk">非正常</option>
+      </select>
+      <select id="gradeStatusFilter" class="select" aria-label="下发状态">
+        <option value="all">全部状态</option>
+        <option value="unpublished">未下发</option>
+        <option value="published">已下发</option>
+        <option value="updated">有新修订未下发</option>
+        <option value="retracted">已撤回</option>
+        <option value="excluded">已排除</option>
+      </select>
+      <button id="gradeRefreshBtn" class="ghost-btn" type="button">刷新</button>
+      <button id="gradeSelectAllBtn" class="ghost-btn" type="button">全选</button>
+      <button id="gradeInvertBtn" class="ghost-btn" type="button">反选</button>
+      <button id="gradePublishSelectedBtn" class="primary admin-action" type="button">下发选中</button>
+      <button id="gradePublishAllBtn" class="ghost-btn" type="button">全部下发</button>
+    </div>
+    <p class="muted" id="gradeMeta"></p>
+    <div class="table-wrap">
+      <table class="grade-table">
+        <thead>
+          <tr>
+            <th class="col-check"><input id="gradeCheckAll" type="checkbox" aria-label="全选"></th>
+            <th>姓名</th><th>学号</th><th>班级</th><th>分数</th><th>等级</th>
+            <th>风险状态</th><th>下发状态</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="gradeRows"></tbody>
+      </table>
+    </div>
+    <p class="table-foot" id="gradeFoot"></p>
+  </section>
+
+  <section id="accountsTab" class="admin-tab-panel hidden">
+    <div id="accountError" class="error-box hidden" role="alert"></div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>学生账号</h2>
+        <span class="muted" id="accountMeta"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>学号</th><th>姓名</th><th>班级</th><th>专业</th><th>是否已注册</th><th>最后登录</th></tr>
+          </thead>
+          <tbody id="accountRows"></tbody>
+        </table>
+      </div>
+      <p class="foot">只显示身份与登录时间，绝不显示密码、哈希或密钥。找回密码暂未开放。</p>
+    </div>
+  </section>
+
+  <div id="reportModal" class="admin-modal hidden" role="dialog" aria-modal="true" aria-label="成绩报告单">
+    <div class="admin-modal-card">
+      <div class="admin-modal-head">
+        <b id="reportTitle">成绩报告单</b>
+        <button id="reportCloseBtn" class="ghost-btn" type="button">关闭</button>
+      </div>
+      <img id="reportImage" alt="成绩报告单">
+      <a id="reportDownload" class="primary admin-action" href="#" download="成绩报告单.png">下载图片</a>
+    </div>
+  </div>
 </div>
 <script src="/assets/admin.js"></script>
 </body>

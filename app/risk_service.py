@@ -161,12 +161,45 @@ def _similarity_item(match: dict, *, reference: bool = False) -> dict:
     return item
 
 
+def _similar_has_evidence(item: dict) -> bool:
+    try:
+        similarity = max(
+            float(item.get("similarity") or 0),
+            float(item.get("overall_jaccard") or 0),
+        )
+    except (TypeError, ValueError):
+        similarity = 0.0
+    return similarity > 0 and bool(item.get("related_keys"))
+
+
+def _normalize_extra_item(extra: dict) -> dict:
+    item = dict(extra)
+    if str(item.get("category") or "") != "similar":
+        return item
+    if _similar_has_evidence(item):
+        if not item.get("overall_jaccard"):
+            item["overall_jaccard"] = item.get("similarity")
+        return item
+    old_title = str(item.get("title") or "")
+    note = "AI 判定疑似相似，但未提供相似度与对象，已按疑似作弊处理。"
+    item["category"] = "cheating"
+    item["severity"] = "medium"
+    item["title"] = note
+    item["similarity"] = None
+    item["overall_jaccard"] = None
+    item["related_keys"] = []
+    item["evidence"] = [note, *([f"原结论：{old_title}"] if old_title else []), *(item.get("evidence") or [])]
+    return item
+
+
 def build_risk(
     *,
     error: str = "",
     flags=None,
     similarities=None,
     anomalies=None,
+    extra_items=None,
+    ai_stats=None,
 ) -> dict:
     items: list[dict] = []
     if error:
@@ -180,6 +213,9 @@ def build_risk(
     for anomaly in anomalies or []:
         if isinstance(anomaly, dict):
             items.append(anomaly)
+    for extra in extra_items or []:
+        if isinstance(extra, dict):
+            items.append(_normalize_extra_item(extra))
     matches = [
         item
         for item in (similarities or [])
@@ -241,6 +277,7 @@ def build_risk(
         "similarity": round(top_similarity, 4),
         "overall_jaccard": round(top_overall, 4),
         "items": unique,
+        "ai_stats": dict(ai_stats) if isinstance(ai_stats, dict) else {},
     }
 
 

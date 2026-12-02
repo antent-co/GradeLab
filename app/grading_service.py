@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import time
 from dataclasses import dataclass, field
@@ -22,11 +23,15 @@ from .excel_service import (
     write_class_summary,
     write_score_sheet,
 )
-from .grade_publish import report_targets as build_report_targets
+from .grade_publish import (
+    report_targets as build_report_targets,
+    set_current_result,
+)
 from .llm_client import LLMError, chat
 from .models import GradingResult, Student
 from .project_analysis import analysis_lines, binary_summary
 from .report_renderer import render_report, render_teaching_report, safe_filename
+from .risk_ai import RiskAIError, failed_item, review_submission
 from .risk_service import build_risk, detect_anomalies
 from .similarity_service import find_similar_code
 from .submission_guard import detect_flags, find_duplicates, neutralize_markers
@@ -579,6 +584,85 @@ def _result_status(result: GradingResult) -> str:
     return "正常"
 
 
+def _review_risks_with_ai(
+    *,
+    results,
+    local_risks: dict,
+    raw_texts: dict,
+    api,
+    mode: str,
+    enabled: bool,
+    sample_pct: int,
+    progress,
+    total: int,
+    should_cancel,
+    log,
+) -> dict:
+    stats = {
+        "enabled": bool(enabled),
+        "calls": 0,
+        "sampled": 0,
+        "failed": 0,
+        "reviewed": 0,
+    }
+    suspicious_levels = {"suspicious", "cheating", "attack", "similar"}
+    suspicious = []
+    normal = []
+    for result in results:
+        if result.error:
+            continue
+        level = str((local_risks.get(result.key) or {}).get("level") or "normal")
+        if level in suspicious_levels and raw_texts.get(result.key):
+            suspicious.append(result)
+        elif level == "normal" and raw_texts.get(result.key):
+            normal.append(result)
+    try:
+        pct = max(0, min(100, int(sample_pct or 0)))
+    except (TypeError, ValueError):
+        pct = 0
+    sample_count = (
+        min(len(normal), int(round(len(normal) * pct / 100.0))) if pct > 0 else 0
+    )
+    sampled = random.sample(normal, sample_count) if sample_count else []
+    stats["sampled"] = len(sampled)
+    targets = suspicious + sampled
+    ai_items: dict[str, list[dict]] = {}
+    if enabled:
+        for index, result in enumerate(targets, start=1):
+            if should_cancel():
+                break
+            progress(total, total, f"正在 AI 复核 {index}/{len(targets)}")
+            stats["calls"] += 1
+            item = None
+            try:
+                item = review_submission(
+                    content=raw_texts.get(result.key, ""),
+                    local_risk=local_risks.get(result.key) or {},
+                    api=api,
+                    mode=mode,
+                )
+                stats["reviewed"] += 1
+                log(f"AI 复核：{result.key} → {item.get('title')}")
+            except RiskAIError as exc:
+                stats["failed"] += 1
+                item = failed_item(str(exc))
+                log(f"AI 复核未完成：{result.key}：{exc}")
+            except Exception as exc:
+                stats["failed"] += 1
+                item = failed_item(f"复核调用异常：{exc}")
+                log(f"AI 复核未完成：{result.key}：{exc}")
+            if item is not None:
+                ai_items.setdefault(result.key, []).append(item)
+    for result in results:
+        local_items = list((local_risks.get(result.key) or {}).get("items") or [])
+        result.risk = build_risk(
+            extra_items=[*local_items, *ai_items.get(result.key, [])],
+            ai_stats=stats,
+        )
+        result.status = str(result.risk.get("label") or "正常")
+    return stats
+
+
 def build_student_index(
     root: Path,
     students: list[dict] | list[Student],
@@ -641,6 +725,8 @@ def grade_project(
     answer_path: str = "",
     mode: str = "engineering",
     report_background: str = "",
+    risk_ai_review: bool = False,
+    risk_ai_sample: int = 0,
     progress=None,
     should_cancel=None,
     should_pause=None,
@@ -715,6 +801,7 @@ def grade_project(
     roots: dict[str, Path] = {}
     raw_texts: dict[str, str] = {}
     anomalies_by_key: dict[str, list[dict]] = {}
+    local_risks: dict[str, dict] = {}
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     for index, submission in enumerate(submissions, start=1):
@@ -882,7 +969,25 @@ def grade_project(
             similarities=similarity_by_key.get(result.key, []),
             anomalies=anomalies_by_key.get(result.key, []),
         )
+        local_risks[result.key] = result.risk
         result.status = str(result.risk.get("label") or "正常")
+        if result.risk.get("level") not in ("normal", None):
+            log(f"⚠ {result.key}：{result.status}")
+
+    risk_ai_stats = _review_risks_with_ai(
+        results=results,
+        local_risks=local_risks,
+        raw_texts=raw_texts,
+        api=api,
+        mode=mode,
+        enabled=bool(risk_ai_review),
+        sample_pct=risk_ai_sample,
+        progress=progress,
+        total=total,
+        should_cancel=should_cancel,
+        log=log,
+    )
+    for result in results:
         if result.risk.get("level") not in ("normal", None):
             log(f"⚠ {result.key}：{result.status}")
 
@@ -914,11 +1019,13 @@ def grade_project(
         "average": average,
         "total": total,
         "flagged": flagged,
+        "risk_ai": risk_ai_stats,
         "results": records,
     }
     results_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    set_current_result(root, results_path, 0)
 
     sheet_path = ""
     if generate_sheet:
@@ -981,5 +1088,6 @@ def grade_project(
         "report_targets": report_targets,
         "results_path": str(results_path),
         "results": records,
+        "risk_ai": risk_ai_stats,
         "created_at": now,
     }

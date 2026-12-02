@@ -264,6 +264,10 @@ class GradingResultDialog(AnimatedDialog):
         risk_row.addWidget(self.risk_chip_box)
         risk_row.addStretch(1)
         root.addLayout(risk_row)
+        self.lbl_ai_review = QLabel("")
+        self.lbl_ai_review.setObjectName("Caption")
+        self.lbl_ai_review.setWordWrap(True)
+        root.addWidget(self.lbl_ai_review)
 
         dist_row = QHBoxLayout()
         dist_row.setSpacing(8)
@@ -509,6 +513,31 @@ class GradingResultDialog(AnimatedDialog):
                 widget.setText(value)
         self._refresh_risk_chips()
         self._refresh_distribution()
+        stats = self.result.get("risk_ai") if isinstance(self.result, dict) else None
+        if not isinstance(stats, dict):
+            stats = next(
+                (
+                    (record.get("risk") or {}).get("ai_stats")
+                    for record in self.records
+                    if isinstance(record.get("risk"), dict)
+                    and isinstance((record.get("risk") or {}).get("ai_stats"), dict)
+                ),
+                None,
+            )
+        if isinstance(stats, dict) and stats:
+            if stats.get("enabled"):
+                text = (
+                    f"AI 复核：调用 {int(stats.get('calls') or 0)} 次 · "
+                    f"抽检 {int(stats.get('sampled') or 0)} 份"
+                )
+                if stats.get("failed"):
+                    text += f" · 未完成 {int(stats.get('failed') or 0)} 次"
+            else:
+                text = "AI 复核：未启用"
+            self.lbl_ai_review.setText(text)
+            self.lbl_ai_review.show()
+        else:
+            self.lbl_ai_review.hide()
 
     def _refresh_risk_chips(self) -> None:
         while self.risk_chip_layout.count():
@@ -653,9 +682,10 @@ class GradingResultDialog(AnimatedDialog):
         )
         self.detail.setPlainText(_detail_text(record))
         risk = risk_service.risk_for_record(record)
-        show_risk = (
-            str(risk.get("level") or "normal") != "normal"
-            or bool(risk.get("items"))
+        items = [item for item in (risk.get("items") or []) if isinstance(item, dict)]
+        show_risk = str(risk.get("level") or "normal") != "normal" or any(
+            item.get("source") != "ai" or item.get("status") == "failed"
+            for item in items
         )
         self.btn_risk.setVisible(show_risk)
         self.btn_risk.setEnabled(show_risk)
@@ -1151,12 +1181,19 @@ def _detail_text(record: dict) -> str:
     if record.get("error"):
         lines.append(f"【批改失败】\n{record['error']}")
     risk = risk_service.risk_for_record(record)
-    if str(risk.get("level") or "normal") != "normal":
+    risk_items = [
+        item for item in (risk.get("items") or []) if isinstance(item, dict)
+    ]
+    has_ai_failure = any(
+        item.get("source") == "ai" and item.get("status") == "failed"
+        for item in risk_items
+    )
+    if str(risk.get("level") or "normal") != "normal" or has_ai_failure:
         lines.append("【风险状态】\n" + str(risk.get("summary") or ""))
-        for item in risk.get("items") or []:
-            if not isinstance(item, dict):
-                continue
+        for item in risk_items:
             lines.append("· " + str(item.get("title") or ""))
+            if item.get("status") == "failed":
+                lines.append("  - AI 复核未完成（不影响本地初判）")
             for evidence in item.get("evidence") or []:
                 lines.append(f"  - {evidence}")
     if record.get("flags"):

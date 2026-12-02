@@ -484,5 +484,456 @@
     });
   }
 
+  /* ------------------------------------------------------------ 管理页签 */
+  var tabSubmissions = byId("tabSubmissions");
+  var tabGrades = byId("tabGrades");
+  var tabAccounts = byId("tabAccounts");
+  var submissionsTab = byId("submissionsTab");
+  var gradesTab = byId("gradesTab");
+  var accountsTab = byId("accountsTab");
+  var gradeError = byId("gradeError");
+  var gradeNotice = byId("gradeNotice");
+  var gradeSearch = byId("gradeSearch");
+  var gradeRiskFilter = byId("gradeRiskFilter");
+  var gradeStatusFilter = byId("gradeStatusFilter");
+  var gradeRefreshBtn = byId("gradeRefreshBtn");
+  var gradeSelectAllBtn = byId("gradeSelectAllBtn");
+  var gradeInvertBtn = byId("gradeInvertBtn");
+  var gradePublishSelectedBtn = byId("gradePublishSelectedBtn");
+  var gradePublishAllBtn = byId("gradePublishAllBtn");
+  var gradeCheckAll = byId("gradeCheckAll");
+  var gradeRowsBody = byId("gradeRows");
+  var gradeMeta = byId("gradeMeta");
+  var gradeFoot = byId("gradeFoot");
+  var accountError = byId("accountError");
+  var accountRows = byId("accountRows");
+  var accountMeta = byId("accountMeta");
+  var reportModal = byId("reportModal");
+  var reportImage = byId("reportImage");
+  var reportTitle = byId("reportTitle");
+  var reportDownload = byId("reportDownload");
+  var reportCloseBtn = byId("reportCloseBtn");
+
+  var gradeState = {
+    loaded: false,
+    loading: false,
+    rows: [],
+    excluded: [],
+    selected: {},
+    keyword: "",
+    risk: "all",
+    status: "all",
+    hasResult: false,
+    mismatch: false,
+    fallback: false,
+    revision: 0,
+    publishable: 0,
+  };
+  var accountState = { loaded: false, loading: false, items: [] };
+
+  var STATUS_LABELS = {
+    unpublished: "未下发",
+    published: "已下发",
+    updated: "有新修订未下发",
+    retracted: "已撤回",
+    excluded: "已排除",
+  };
+  var STATUS_CLASS = {
+    unpublished: "",
+    published: "status-published",
+    updated: "status-updated",
+    retracted: "status-retracted",
+    excluded: "status-excluded",
+  };
+
+  function setBoxError(box, text) {
+    if (!box) return;
+    box.textContent = text || "";
+    box.classList.toggle("hidden", !text);
+  }
+
+  function switchAdminTab(name) {
+    var tabs = [
+      ["submissions", tabSubmissions, submissionsTab],
+      ["grades", tabGrades, gradesTab],
+      ["accounts", tabAccounts, accountsTab],
+    ];
+    tabs.forEach(function (item) {
+      var active = item[0] === name;
+      if (item[1]) item[1].className = "auth-tab" + (active ? " on" : "");
+      if (item[2]) item[2].classList.toggle("hidden", !active);
+    });
+    if (name === "grades" && !gradeState.loaded && !gradeState.loading) loadGrades();
+    if (name === "accounts" && !accountState.loaded && !accountState.loading) loadAccounts();
+  }
+
+  /* ------------------------------------------------------------ 成绩与下发 */
+  function visibleGradeRows() {
+    var keyword = gradeState.keyword.trim().toLowerCase();
+    return gradeState.rows.filter(function (row) {
+      if (keyword) {
+        var haystack = [row.name, row.student_id, row.class]
+          .map(function (value) { return String(value || "").toLowerCase(); })
+          .join(" ");
+        if (haystack.indexOf(keyword) < 0) return false;
+      }
+      if (gradeState.risk === "normal" && row.risk !== "normal") return false;
+      if (gradeState.risk === "risk" && row.risk === "normal") return false;
+      if (gradeState.status !== "all" && row.status !== gradeState.status) return false;
+      return true;
+    });
+  }
+
+  function selectedGradeIds(rows) {
+    return rows.filter(function (row) {
+      return !!(row.student_id && gradeState.selected[row.student_id]);
+    }).map(function (row) { return row.student_id; });
+  }
+
+  function updateGradeSelection() {
+    var rows = visibleGradeRows();
+    var selected = selectedGradeIds(rows);
+    if (gradeCheckAll) {
+      gradeCheckAll.checked = rows.length > 0 && selected.length === rows.length;
+      gradeCheckAll.indeterminate = selected.length > 0 && selected.length < rows.length;
+    }
+    if (gradePublishSelectedBtn) gradePublishSelectedBtn.disabled = gradeState.mismatch || !selected.length;
+    if (gradePublishAllBtn) {
+      gradePublishAllBtn.disabled = gradeState.mismatch || !gradeState.publishable;
+    }
+  }
+
+  function renderGradeRows() {
+    if (!gradeRowsBody) return;
+    gradeRowsBody.innerHTML = "";
+    if (gradeState.loading) {
+      var loading = document.createElement("tr");
+      var loadingCell = document.createElement("td");
+      loadingCell.colSpan = 9;
+      loadingCell.className = "grade-row-empty";
+      loadingCell.textContent = "正在加载成绩与下发状态…";
+      loading.appendChild(loadingCell);
+      gradeRowsBody.appendChild(loading);
+      return;
+    }
+    var rows = visibleGradeRows();
+    if (!rows.length) {
+      var empty = document.createElement("tr");
+      var emptyCell = document.createElement("td");
+      emptyCell.colSpan = 9;
+      emptyCell.className = "grade-row-empty";
+      emptyCell.textContent = gradeState.hasResult
+        ? "没有匹配的学生，试试清空搜索或切换筛选。"
+        : "当前工作区还没有批改结果。先完成一次批改，再回到这里下发。";
+      empty.appendChild(emptyCell);
+      gradeRowsBody.appendChild(empty);
+      updateGradeSelection();
+      return;
+    }
+    rows.forEach(function (row) {
+      var tr = document.createElement("tr");
+      if (row.student_id && gradeState.selected[row.student_id]) {
+        tr.className = "is-selected";
+      }
+      if (row.status === "excluded") tr.className += " is-excluded";
+
+      var checkCell = document.createElement("td");
+      checkCell.className = "col-check";
+      var check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = !!(row.student_id && gradeState.selected[row.student_id]);
+      check.disabled = !row.student_id;
+      check.addEventListener("change", function () {
+        if (row.student_id) {
+          if (check.checked) gradeState.selected[row.student_id] = true;
+          else delete gradeState.selected[row.student_id];
+        }
+        renderGradeRows();
+      });
+      checkCell.appendChild(check);
+      tr.appendChild(checkCell);
+
+      [row.name, row.student_id, row.class || "未填写"].forEach(function (value) {
+        var td = document.createElement("td");
+        td.textContent = value || "—";
+        tr.appendChild(td);
+      });
+      var scoreCell = document.createElement("td");
+      scoreCell.className = "num";
+      scoreCell.textContent = row.score === null || row.score === undefined ? "—" : String(row.score);
+      tr.appendChild(scoreCell);
+      var levelCell = document.createElement("td");
+      levelCell.textContent = row.level || "—";
+      tr.appendChild(levelCell);
+
+      var riskCell = document.createElement("td");
+      var risk = document.createElement("span");
+      risk.className = row.risk === "normal" ? "risk-normal" : "risk-bad";
+      risk.textContent = row.risk_label || row.risk || "—";
+      riskCell.appendChild(risk);
+      tr.appendChild(riskCell);
+
+      var statusCell = document.createElement("td");
+      var status = document.createElement("span");
+      status.className = "status-chip " + (STATUS_CLASS[row.status] || "");
+      status.textContent = STATUS_LABELS[row.status] || row.status;
+      status.title = row.reason || (row.registered === false ? "学生尚未注册，注册后可见" : "");
+      statusCell.appendChild(status);
+      if (row.reason) {
+        var reason = document.createElement("div");
+        reason.className = "muted";
+        reason.textContent = row.reason;
+        statusCell.appendChild(reason);
+      }
+      if (row.registered === false && row.status !== "excluded") {
+        var reg = document.createElement("div");
+        reg.className = "muted";
+        reg.textContent = "注册后可见";
+        statusCell.appendChild(reg);
+      }
+      tr.appendChild(statusCell);
+
+      var actions = document.createElement("td");
+      if (row.report_available) {
+        var reportBtn = document.createElement("button");
+        reportBtn.type = "button";
+        reportBtn.className = "ghost-btn grade-action";
+        reportBtn.textContent = "报告单";
+        reportBtn.addEventListener("click", function () { openReport(row); });
+        actions.appendChild(reportBtn);
+      }
+      if (row.status === "published" || row.status === "updated") {
+        var retract = document.createElement("button");
+        retract.type = "button";
+        retract.className = "ghost-btn grade-action";
+        retract.textContent = "撤回";
+        retract.addEventListener("click", function () { retractOne(row); });
+        actions.appendChild(retract);
+      }
+      tr.appendChild(actions);
+      gradeRowsBody.appendChild(tr);
+    });
+    if (gradeFoot) {
+      gradeFoot.textContent =
+        "共 " + gradeState.rows.length + " 名学生" +
+        (rows.length !== gradeState.rows.length ? " · 当前筛选 " + rows.length + " 名" : "");
+    }
+    updateGradeSelection();
+  }
+
+  function renderGradeMeta() {
+    if (!gradeMeta) return;
+    if (!gradeState.hasResult) {
+      gradeMeta.textContent = "当前工作区还没有批改结果。";
+      return;
+    }
+    var published = gradeState.rows.filter(function (row) { return row.status === "published"; }).length;
+    var retracted = gradeState.rows.filter(function (row) { return row.status === "retracted"; }).length;
+    var updated = gradeState.rows.filter(function (row) { return row.status === "updated"; }).length;
+    gradeMeta.textContent =
+      "可下发 " + gradeState.publishable + " 人 · 已下发 " + published +
+      (updated ? " · 有新修订 " + updated : "") +
+      (retracted ? " · 已撤回 " + retracted : "") +
+      (gradeState.revision ? " · 批改版本 r" + gradeState.revision : "") +
+      (gradeState.fallback ? " · 结果指针缺失，已回退按文件判定" : "");
+  }
+
+  function applyGradeNotice() {
+    if (!gradeNotice) return;
+    if (gradeState.mismatch) {
+      gradeNotice.textContent =
+        "工作区不一致：批改结果绑定的工作区与当前提交服务工作区不同。已禁用下发，避免写错目录。";
+      gradeNotice.classList.remove("hidden");
+    } else {
+      gradeNotice.classList.add("hidden");
+    }
+    if (gradePublishSelectedBtn) gradePublishSelectedBtn.disabled = gradeState.mismatch;
+    if (gradePublishAllBtn) gradePublishAllBtn.disabled = gradeState.mismatch;
+  }
+
+  function loadGrades() {
+    gradeState.loading = true;
+    setBoxError(gradeError, "");
+    renderGradeRows();
+    fetch("/api/admin/grades", { cache: "no-store", headers: { "Cache-Control": "no-cache" } })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        gradeState.loading = false;
+        if (!payload || !payload.ok) {
+          setBoxError(gradeError, (payload && (payload.message || payload.error)) || "读取成绩失败。");
+          renderGradeRows();
+          return;
+        }
+        gradeState.loaded = true;
+        gradeState.rows = Array.isArray(payload.rows) ? payload.rows : [];
+        gradeState.excluded = Array.isArray(payload.excluded) ? payload.excluded : [];
+        gradeState.hasResult = !!payload.has_result;
+        gradeState.mismatch = !!payload.workspace_mismatch;
+        gradeState.fallback = !!payload.fallback;
+        gradeState.revision = Number(payload.revision) || 0;
+        gradeState.publishable = Number(payload.publishable) || 0;
+        gradeState.selected = {};
+        renderGradeMeta();
+        applyGradeNotice();
+        renderGradeRows();
+      })
+      .catch(function () {
+        gradeState.loading = false;
+        setBoxError(gradeError, "连接不到提交服务，或当前页面不是从本机打开。");
+        renderGradeRows();
+      });
+  }
+
+  function selectedRowsForPublish(all) {
+    if (all) return gradeState.rows.slice();
+    var ids = selectedGradeIds(visibleGradeRows());
+    return gradeState.rows.filter(function (row) { return ids.indexOf(row.student_id) >= 0; });
+  }
+
+  function confirmPublish(all) {
+    var rows = selectedRowsForPublish(all);
+    if (!rows.length) {
+      setBoxError(gradeError, all ? "没有可下发的学生。" : "请先勾选要下发的学生。");
+      return;
+    }
+    var publishable = rows.filter(function (row) { return !row.reason; });
+    var excluded = rows.filter(function (row) { return !!row.reason; });
+    var unregistered = publishable.filter(function (row) { return row.registered === false; }).length;
+    var lines = ["将下发 " + publishable.length + " 名学生。"];
+    if (unregistered) lines.push("其中 " + unregistered + " 名尚未注册，注册后可见。");
+    if (excluded.length) {
+      lines.push("排除 " + excluded.length + " 名：");
+      excluded.slice(0, 8).forEach(function (row) {
+        lines.push("· " + (row.name || row.student_id || "未命名") + "：" + (row.reason || "不可下发"));
+      });
+      if (excluded.length > 8) lines.push("……还有 " + (excluded.length - 8) + " 名");
+    }
+    if (!window.confirm(lines.join("\n"))) return;
+    var body = all
+      ? { all: true }
+      : { student_ids: rows.map(function (row) { return row.student_id; }) };
+    fetch("/api/admin/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (!payload || !payload.ok) {
+          setBoxError(gradeError, (payload && (payload.message || payload.error)) || "下发失败。");
+          return;
+        }
+        setBoxError(gradeError, "");
+        window.alert("已下发 " + (payload.published_count || 0) + " 名学生。");
+        loadGrades();
+      })
+      .catch(function () { setBoxError(gradeError, "下发失败，请检查本机服务。"); });
+  }
+
+  function retractOne(row) {
+    if (!window.confirm("撤回 " + (row.name || row.student_id) + " 的成绩？学生将立即看不到，报告文件保留。")) return;
+    fetch("/api/admin/retract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ student_ids: [row.student_id] }),
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (!payload || !payload.ok) {
+          setBoxError(gradeError, (payload && (payload.message || payload.error)) || "撤回失败。");
+          return;
+        }
+        loadGrades();
+      })
+      .catch(function () { setBoxError(gradeError, "撤回失败，请检查本机服务。"); });
+  }
+
+  function openReport(row) {
+    if (!reportModal || !reportImage || !reportDownload) return;
+    var url = "/api/admin/report/" + encodeURIComponent(row.student_id) + "?_=" + Date.now();
+    if (reportTitle) reportTitle.textContent = "成绩报告单 · " + (row.name || row.student_id || "");
+    reportImage.src = url;
+    reportDownload.href = url;
+    reportModal.classList.remove("hidden");
+  }
+
+  function closeReport() {
+    if (reportModal) reportModal.classList.add("hidden");
+    if (reportImage) reportImage.removeAttribute("src");
+  }
+
+  /* ------------------------------------------------------------ 学生账号 */
+  function loadAccounts() {
+    accountState.loading = true;
+    setBoxError(accountError, "");
+    if (accountRows) accountRows.innerHTML = "";
+    fetch("/api/admin/students", { cache: "no-store", headers: { "Cache-Control": "no-cache" } })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        accountState.loading = false;
+        if (!payload || !payload.ok) {
+          setBoxError(accountError, "读取学生账号失败。");
+          return;
+        }
+        accountState.loaded = true;
+        accountState.items = Array.isArray(payload.items) ? payload.items : [];
+        var registeredCount = accountState.items.filter(function (item) { return item.registered; }).length;
+        if (accountMeta) {
+          accountMeta.textContent =
+            "已注册 " + registeredCount + " 人" +
+            (accountState.items.length > registeredCount
+              ? " · 未注册 " + (accountState.items.length - registeredCount) + " 人"
+              : "");
+        }
+        if (!accountRows) return;
+        accountRows.innerHTML = "";
+        accountState.items.forEach(function (item) {
+          var tr = document.createElement("tr");
+          [item.student_id, item.name, item.class || "未填写", item.major || "未填写", item.registered ? "已注册" : "未注册", item.last_login || "从未登录"].forEach(function (value) {
+            var td = document.createElement("td");
+            td.textContent = value || "—";
+            tr.appendChild(td);
+          });
+          accountRows.appendChild(tr);
+        });
+      })
+      .catch(function () {
+        accountState.loading = false;
+        setBoxError(accountError, "连接不到提交服务，或当前页面不是从本机打开。");
+      });
+  }
+
+  if (tabSubmissions) tabSubmissions.addEventListener("click", function () { switchAdminTab("submissions"); });
+  if (tabGrades) tabGrades.addEventListener("click", function () { switchAdminTab("grades"); });
+  if (tabAccounts) tabAccounts.addEventListener("click", function () { switchAdminTab("accounts"); });
+  if (gradeSearch) gradeSearch.addEventListener("input", function () { gradeState.keyword = gradeSearch.value || ""; renderGradeRows(); });
+  if (gradeRiskFilter) gradeRiskFilter.addEventListener("change", function () { gradeState.risk = gradeRiskFilter.value || "all"; renderGradeRows(); });
+  if (gradeStatusFilter) gradeStatusFilter.addEventListener("change", function () { gradeState.status = gradeStatusFilter.value || "all"; renderGradeRows(); });
+  if (gradeRefreshBtn) gradeRefreshBtn.addEventListener("click", loadGrades);
+  if (gradeSelectAllBtn) gradeSelectAllBtn.addEventListener("click", function () {
+    visibleGradeRows().forEach(function (row) { if (row.student_id) gradeState.selected[row.student_id] = true; });
+    renderGradeRows();
+  });
+  if (gradeInvertBtn) gradeInvertBtn.addEventListener("click", function () {
+    visibleGradeRows().forEach(function (row) {
+      if (!row.student_id) return;
+      if (gradeState.selected[row.student_id]) delete gradeState.selected[row.student_id];
+      else gradeState.selected[row.student_id] = true;
+    });
+    renderGradeRows();
+  });
+  if (gradeCheckAll) gradeCheckAll.addEventListener("change", function () {
+    visibleGradeRows().forEach(function (row) {
+      if (!row.student_id) return;
+      if (gradeCheckAll.checked) gradeState.selected[row.student_id] = true;
+      else delete gradeState.selected[row.student_id];
+    });
+    renderGradeRows();
+  });
+  if (gradePublishSelectedBtn) gradePublishSelectedBtn.addEventListener("click", function () { confirmPublish(false); });
+  if (gradePublishAllBtn) gradePublishAllBtn.addEventListener("click", function () { confirmPublish(true); });
+  if (reportCloseBtn) reportCloseBtn.addEventListener("click", closeReport);
+  if (reportModal) reportModal.addEventListener("click", function (event) { if (event.target === reportModal) closeReport(); });
+
   load();
 })();

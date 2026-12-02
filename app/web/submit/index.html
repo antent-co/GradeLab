@@ -102,8 +102,9 @@
       <button id="switchBtn" class="link-btn" type="button">退出登录</button>
     </div>
 
-    <div class="auth-tabs grade-tabs" role="tablist">
+    <div class="auth-tabs grade-tabs portal-tabs" role="tablist">
       <button id="tabSubmit" class="auth-tab on" type="button" role="tab">提交作业</button>
+      <button id="tabSubmissions" class="auth-tab" type="button" role="tab">我的提交</button>
       <button id="tabGrades" class="auth-tab" type="button" role="tab">我的成绩</button>
     </div>
 
@@ -145,12 +146,23 @@
       <p id="formStatus" class="hint center">提交后请等待页面提示，不要重复点击。</p>
     </form>
 
+    <section id="mySubmissionsPanel" class="card hidden" aria-live="polite">
+      <h2 class="section-title">我的提交</h2>
+      <p class="hint">只显示你自己的提交记录；旧版本只保留统计，不展示文件明细。</p>
+      <div id="submissionsError" class="error-box hidden" role="alert"></div>
+      <div id="submissionsEmpty" class="grade-empty hidden">
+        <b>还没有提交记录</b>
+        <span>去「提交作业」上传第一份。</span>
+      </div>
+      <ul id="submissionsList" class="my-submissions"></ul>
+    </section>
+
     <section id="gradePanel" class="card hidden" aria-live="polite">
       <h2 class="section-title">我的成绩</h2>
       <p class="hint">只显示老师已发布的成绩和报告单。</p>
       <div id="gradeEmpty" class="grade-empty hidden">
-        <b>老师尚未发布本次成绩</b>
-        <span>发布后会显示在这里，请稍后再看。</span>
+        <b id="gradeEmptyTitle">老师尚未发布本次成绩</b>
+        <span id="gradeEmptyText">发布后会显示在这里，请稍后再看。</span>
       </div>
       <div id="gradeError" class="error-box hidden" role="alert"></div>
       <div id="gradeContent" class="hidden">

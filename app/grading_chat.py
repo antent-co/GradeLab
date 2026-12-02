@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .contract import parse_json_object
+from .grade_publish import set_current_result
 from .grading_service import extract_text
 from .llm_client import LLMError, chat
 
@@ -762,6 +763,7 @@ def apply_revision(
     payload["results"] = records
     payload["results_path"] = str(target)
     _atomic_json(target, payload)
+    set_current_result(session.workspace, target, number)
     _sync_session_students(session, payload)
     session.revision = number
     session.latest_result_path = str(target)
@@ -792,6 +794,7 @@ def undo_revision(session: GradingSession) -> dict | None:
     payload = _load_json(path)
     payload["session_id"] = session.session_id
     payload["revision"] = number
+    set_current_result(session.workspace, path, number)
     _sync_session_students(session, payload)
     for student in session.students:
         student["revision"] = number

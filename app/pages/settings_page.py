@@ -203,6 +203,7 @@ class SettingsPage(QWidget):
         content.setContentsMargins(0, 0, 6, 0)
         content.setSpacing(16)
         content.addWidget(self._build_api_card())
+        content.addWidget(self._build_risk_ai_card())
         content.addWidget(self._build_lan_card())
         content.addWidget(self._build_submit_card())
         content.addWidget(self._build_theme_card())
@@ -315,6 +316,71 @@ class SettingsPage(QWidget):
         self.ed_cu_model.textChanged.connect(self._on_api_changed)
         self.ed_cu_key.textChanged.connect(self._on_api_changed)
         return card
+
+    def _build_risk_ai_card(self) -> QFrame:
+        card, lay = self._card()
+        lay.addWidget(
+            self._card_head(
+                "AI 风险复核",
+                "本地规则、完全重复和相似度先跑。开关开启后，只有疑似异常 / 作弊 / "
+                "攻击 / 相似的提交，才额外调用一次模型给出结论与依据。",
+            )
+        )
+
+        self.chk_risk_ai = ToggleSwitch()
+        self.chk_risk_ai.toggled.connect(self._on_risk_ai_toggle)
+        lay.addWidget(
+            self._switch_row("仅对可疑提交调用 AI 复核（默认开启）", self.chk_risk_ai)
+        )
+
+        sample_row = QHBoxLayout()
+        sample_row.setSpacing(10)
+        sample_row.addWidget(self._field("正常件抽检", self.FIELD_LABEL_WIDTH))
+        self.sp_risk_sample = QSpinBox()
+        self.sp_risk_sample.setRange(0, 100)
+        self.sp_risk_sample.setValue(10)
+        self.sp_risk_sample.setSuffix("%")
+        self.sp_risk_sample.setFixedWidth(110)
+        self.sp_risk_sample.setKeyboardTracking(False)
+        self.sp_risk_sample.valueChanged.connect(self._on_risk_ai_sample)
+        sample_row.addWidget(self.sp_risk_sample)
+        sample_hint = QLabel("本地判为正常的提交随机抽检比例，0 = 不抽检")
+        sample_hint.setObjectName("Caption")
+        sample_hint.setWordWrap(True)
+        sample_row.addWidget(sample_hint, 1)
+        lay.addLayout(sample_row)
+        self.lbl_risk_ai_hint = QLabel("")
+        self.lbl_risk_ai_hint.setObjectName("Muted")
+        self.lbl_risk_ai_hint.setWordWrap(True)
+        lay.addWidget(self.lbl_risk_ai_hint)
+        return card
+
+    def _refresh_risk_ai_ui(self) -> None:
+        if not hasattr(self, "sp_risk_sample"):
+            return
+        enabled = self.chk_risk_ai.isChecked()
+        self.sp_risk_sample.setEnabled(enabled)
+        if enabled:
+            self.lbl_risk_ai_hint.setText(
+                "开关开启：可疑件逐份复核；正常件按抽检比例随机复核。复核失败只记录，不影响批改结果。"
+            )
+        else:
+            self.lbl_risk_ai_hint.setText("开关关闭：不额外调用模型，行为与当前版本一致。")
+        self.lbl_risk_ai_hint.setProperty("state", "normal")
+        self._repolish(self.lbl_risk_ai_hint)
+
+    def _on_risk_ai_toggle(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        self.config.set("grading.risk_ai_review", bool(checked))
+        self._refresh_risk_ai_ui()
+        self._save_timer.start(300)
+
+    def _on_risk_ai_sample(self, value: int) -> None:
+        if self._syncing:
+            return
+        self.config.set("grading.risk_ai_sample", max(0, min(100, int(value))))
+        self._save_timer.start(300)
 
     def _build_lan_card(self) -> QFrame:
         card, lay = self._card()
@@ -1130,6 +1196,14 @@ class SettingsPage(QWidget):
             self.ed_cu_model.setText(str(self.config.get("api.custom_model", "") or ""))
             self.ed_cu_key.setText(str(self.config.get("api.custom_api_key", "") or ""))
 
+            self.chk_risk_ai.setChecked(
+                bool(self.config.get("grading.risk_ai_review", True))
+            )
+            self.sp_risk_sample.setValue(
+                int(self.config.get("grading.risk_ai_sample", 10) or 0)
+            )
+            self._refresh_risk_ai_ui()
+
             mode = str(self.config.get("theme.mode", "system") or "system")
             if mode == "dark":
                 self.rb_dark.setChecked(True)
@@ -1396,6 +1470,12 @@ class SettingsPage(QWidget):
             QTimer.singleShot(1800, lambda: self.btn_save.setText("保存设置"))
             return
         self._on_api_changed()
+        # 保存按钮显式写回，避免 spinbox 光标未离开时漏掉当前值。
+        self.config.set("grading.risk_ai_review", bool(self.chk_risk_ai.isChecked()))
+        self.config.set(
+            "grading.risk_ai_sample",
+            max(0, min(100, int(self.sp_risk_sample.value()))),
+        )
         self.config.save()
         self.btn_save.setText("已保存")
         QTimer.singleShot(1500, lambda: self.btn_save.setText("保存设置"))

@@ -97,6 +97,8 @@ class RiskDetailDialog(AnimatedDialog):
                 f"{index}. 【{title}】\n"
                 f"类型：{category} · 级别：{severity} · 来源：{item.get('source') or 'local'}"
             )
+            if item.get("status") == "failed":
+                blocks.append("状态：AI 复核未完成（不影响本地初判）")
             if any(
                 key in item
                 for key in ("overall_jaccard", "function_hits", "function_coverage")

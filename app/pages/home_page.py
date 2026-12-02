@@ -1243,6 +1243,8 @@ class HomePage(QWidget):
             exam_path=str(self.config.get("app.exam_path", "") or ""),
             answer_path=str(self.config.get("app.answer_path", "") or ""),
             report_background=str(self.config.get("app.report_background", "") or ""),
+            risk_ai_review=bool(self.config.get("grading.risk_ai_review", True)),
+            risk_ai_sample=int(self.config.get("grading.risk_ai_sample", 10) or 0),
         )
 
         self.worker = GradingWorker(params)

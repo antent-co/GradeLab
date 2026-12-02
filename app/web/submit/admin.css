@@ -7,6 +7,92 @@
 
 .admin-page .sub { white-space: normal; }
 
+.admin-tabs { margin: 0 0 14px; max-width: 560px; }
+
+.admin-tab-panel { display: block; }
+
+.grade-toolbar { margin-top: 4px; }
+.admin-action {
+  width: auto;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.grade-notice {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #f0c36b;
+  background: #fff8e8;
+  color: #8a5a00;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: normal;
+}
+.grade-table th.col-check,
+.grade-table td.col-check { width: 34px; padding-right: 4px; }
+.grade-table tr.is-selected td { background: #f4f8ff; }
+.grade-table tr.is-excluded td { color: #8b9096; }
+.grade-table input[type="checkbox"] { width: 16px; height: 16px; }
+.status-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: #eef1f6;
+  color: var(--muted);
+}
+.status-published { background: #e8f7ee; color: #12805c; }
+.status-updated { background: #fff4df; color: #a15c00; }
+.status-retracted { background: #f1f1f3; color: #61666b; }
+.status-excluded { background: #fdecec; color: #b42318; }
+.risk-normal { color: #12805c; }
+.risk-bad { color: #b42318; font-weight: 600; }
+.grade-action { margin-right: 6px; }
+.grade-row-empty { padding: 20px; text-align: center; color: var(--muted); }
+.admin-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 17, 21, 0.55);
+}
+.admin-modal-card {
+  width: min(760px, 100%);
+  max-height: 92vh;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 18px 60px rgba(15, 17, 21, 0.28);
+}
+.admin-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.admin-modal-head b { font-size: 16px; }
+#reportImage {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 70vh;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+#reportDownload { margin-top: 12px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
 .admin-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .admin-top .tag { margin-left: 0; }
 

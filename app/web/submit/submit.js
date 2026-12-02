@@ -52,7 +52,14 @@
   var pausedBox = document.getElementById("pausedBox");
   var resumeUploadBtn = document.getElementById("resumeUploadBtn");
   var tabSubmit = document.getElementById("tabSubmit");
+  var tabSubmissions = document.getElementById("tabSubmissions");
   var tabGrades = document.getElementById("tabGrades");
+  var mySubmissionsPanel = document.getElementById("mySubmissionsPanel");
+  var submissionsError = document.getElementById("submissionsError");
+  var submissionsEmpty = document.getElementById("submissionsEmpty");
+  var submissionsList = document.getElementById("submissionsList");
+  var gradeEmptyTitle = document.getElementById("gradeEmptyTitle");
+  var gradeEmptyText = document.getElementById("gradeEmptyText");
   var gradePanel = document.getElementById("gradePanel");
   var gradeEmpty = document.getElementById("gradeEmpty");
   var gradeError = document.getElementById("gradeError");
@@ -79,6 +86,7 @@
   var lastPercent = -1;
 
   var STORAGE_KEY = "gradelab_upload_v1";
+  var PORTAL_TAB_KEY = "gradelab_portal_tab_v1";
   var CONCURRENCY = 2;
   var CHUNK_RETRY_DELAYS = [500, 1000, 2000];
   var upload = {
@@ -185,6 +193,11 @@
   function storageClear() {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+    } catch (error) {
+      /* 隐私模式下忽略 */
+    }
+    try {
+      if (window.sessionStorage) window.sessionStorage.removeItem(PORTAL_TAB_KEY);
     } catch (error) {
       /* 隐私模式下忽略 */
     }
@@ -764,9 +777,48 @@
     if (tokenInput) tokenInput.focus();
   }
 
+  function clearGradeDom() {
+    // 只在服务端确认未下发/撤回/退出时清空，避免视觉隐藏但 DOM 中仍残留分数。
+    if (gradeTitle) gradeTitle.textContent = "";
+    if (gradeTime) gradeTime.textContent = "";
+    if (gradeValue) gradeValue.textContent = "";
+    if (gradeLevel) gradeLevel.textContent = "";
+    if (gradeComment) gradeComment.textContent = "";
+    if (gradeDetails) gradeDetails.innerHTML = "";
+    if (gradeEmptyTitle) gradeEmptyTitle.textContent = "";
+    if (gradeEmptyText) gradeEmptyText.textContent = "";
+    if (gradeReportImg) {
+      gradeReportImg.classList.remove("is-full");
+      gradeReportImg.removeAttribute("src");
+      show(gradeReportImg, false);
+    }
+    if (gradeDownload) {
+      gradeDownload.removeAttribute("href");
+      show(gradeDownload, false);
+    }
+    if (gradeReportBtn) {
+      gradeReportBtn.textContent = "查看成绩报告单";
+      gradeReportBtn.disabled = true;
+      show(gradeReportBtn, false);
+    }
+    show(gradeReportActions, false);
+    show(gradeNoReport, false);
+    show(gradeContent, false);
+  }
+
+  function clearPortalTab() {
+    try {
+      if (window.sessionStorage) window.sessionStorage.removeItem(PORTAL_TAB_KEY);
+    } catch (error) {
+      /* 隐私模式下忽略 */
+    }
+  }
+
   function showIdentity() {
     // 所有进入身份入口的路径都从这里走：先清空上一位学生的提交态。
     resetSubmitState();
+    clearGradeDom();
+    clearPortalTab();
     setStep("account");
     setError(loginError, "");
     setError(registerError, "");
@@ -777,24 +829,45 @@
     show(success, false);
   }
 
-  function setGradeTab(tab) {
-    var submitted = tab !== "grades";
-    if (tabSubmit) tabSubmit.className = "auth-tab" + (submitted ? " on" : "");
-    if (tabGrades) tabGrades.className = "auth-tab" + (submitted ? "" : " on");
+  function readPortalTab() {
+    try {
+      var value = window.sessionStorage ? window.sessionStorage.getItem(PORTAL_TAB_KEY) : "";
+      return value === "submissions" || value === "grades" ? value : "submit";
+    } catch (error) {
+      return "submit";
+    }
   }
 
-  function showSubmitTab(reset) {
+  function writePortalTab(tab) {
+    try {
+      if (window.sessionStorage) window.sessionStorage.setItem(PORTAL_TAB_KEY, tab);
+    } catch (error) {
+      // 隐私模式下只是不持久化，不影响当前页切换
+    }
+  }
+
+  function setGradeTab(tab) {
+    var submitted = tab === "submit";
+    var submissions = tab === "submissions";
+    if (tabSubmit) tabSubmit.className = "auth-tab" + (submitted ? " on" : "");
+    if (tabSubmissions) tabSubmissions.className = "auth-tab" + (submissions ? " on" : "");
+    if (tabGrades) tabGrades.className = "auth-tab" + (!submitted && !submissions ? " on" : "");
+  }
+
+  function showSubmitTab(reset, remember) {
     if (!identity) {
       showIdentity();
       return;
     }
     if (reset) resetSubmitState();
     setGradeTab("submit");
+    if (remember !== false) writePortalTab("submit");
     setStep("files");
     show(tokenBox, false);
     show(identityView, false);
     show(submitView, true);
     show(submitForm, true);
+    show(mySubmissionsPanel, false);
     show(gradePanel, false);
     show(success, false);
     if (reset) checkResume();
@@ -806,12 +879,15 @@
       showIdentity();
       return;
     }
+    var savedTab = readPortalTab();
     resetSubmitState();
     var label = identity.name + "（" + identity.student_id + "）";
     if (who) who.textContent = label;
     setError(pageError, "");
-    showSubmitTab(false);
+    showSubmitTab(false, false);
     checkResume();
+    if (savedTab === "grades") showGrade();
+    else if (savedTab === "submissions") showMySubmissions();
   }
 
   function renderGrade(payload) {
@@ -871,8 +947,8 @@
 
   function loadGrade() {
     setError(gradeError, "");
+    clearGradeDom();
     show(gradeEmpty, false);
-    show(gradeContent, false);
     fetch("/api/my/grade", {
       cache: "no-store",
       credentials: "same-origin",
@@ -890,6 +966,14 @@
           return;
         }
         if (!payload.published) {
+          clearGradeDom();
+          if (payload.state === "retracted") {
+            if (gradeEmptyTitle) gradeEmptyTitle.textContent = "老师暂未公开成绩";
+            if (gradeEmptyText) gradeEmptyText.textContent = "本次成绩已撤回，请等待老师重新下发。";
+          } else {
+            if (gradeEmptyTitle) gradeEmptyTitle.textContent = "老师尚未下发本次成绩";
+            if (gradeEmptyText) gradeEmptyText.textContent = "下发后会显示在这里，请稍后再看。";
+          }
           show(gradeEmpty, true);
           return;
         }
@@ -900,17 +984,98 @@
       });
   }
 
+  function renderSubmissions(items) {
+    if (!submissionsList) return;
+    submissionsList.innerHTML = "";
+    var list = Array.isArray(items) ? items : [];
+    show(submissionsEmpty, list.length === 0);
+    list.forEach(function (item) {
+      var li = document.createElement("li");
+      li.className = "my-submission";
+      var head = document.createElement("div");
+      head.className = "my-submission-head";
+      var time = document.createElement("b");
+      time.textContent = item.created_at || "—";
+      var status = document.createElement("span");
+      status.className = "my-submission-status status-" + (item.status || "received");
+      status.textContent = item.status_label || "已收到";
+      head.appendChild(time);
+      head.appendChild(status);
+      li.appendChild(head);
+      var meta = document.createElement("div");
+      meta.className = "my-submission-meta";
+      meta.textContent =
+        (item.file_count || 0) + " 个文件 · " + (item.size_text || "0B");
+      li.appendChild(meta);
+      if (item.submit_id) {
+        var sid = document.createElement("div");
+        sid.className = "my-submission-id";
+        sid.textContent = "提交 ID：" + item.submit_id;
+        li.appendChild(sid);
+      }
+      submissionsList.appendChild(li);
+    });
+  }
+
+  function loadSubmissions() {
+    setError(submissionsError, "");
+    show(submissionsEmpty, false);
+    if (submissionsList) submissionsList.innerHTML = "";
+    fetch("/api/my/submissions", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Cache-Control": "no-cache" }
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (!payload || !payload.ok) {
+          if (payload && payload.error === "identity_required") {
+            identity = null;
+            showIdentity();
+          } else {
+            setError(submissionsError, (payload && payload.message) || "提交记录加载失败，请稍后重试。");
+          }
+          return;
+        }
+        renderSubmissions(payload.items || []);
+      })
+      .catch(function () {
+        setError(submissionsError, "提交记录加载失败，请确认在同一局域网后重试。");
+      });
+  }
+
+  function showMySubmissions() {
+    if (!identity) {
+      showIdentity();
+      return;
+    }
+    setGradeTab("submissions");
+    writePortalTab("submissions");
+    setStep("done");
+    show(tokenBox, false);
+    show(identityView, false);
+    show(submitView, true);
+    show(submitForm, false);
+    show(gradePanel, false);
+    show(mySubmissionsPanel, true);
+    show(success, false);
+    loadSubmissions();
+    window.scrollTo(0, 0);
+  }
+
   function showGrade() {
     if (!identity) {
       showIdentity();
       return;
     }
     setGradeTab("grades");
+    writePortalTab("grades");
     setStep("done");
     show(tokenBox, false);
     show(identityView, false);
     show(submitView, true);
     show(submitForm, false);
+    show(mySubmissionsPanel, false);
     show(gradePanel, true);
     show(success, false);
     loadGrade();
@@ -1303,6 +1468,8 @@
 
   switchBtn.addEventListener("click", function () {
     storageClear();
+    clearPortalTab();
+    clearGradeDom();
     upload.resumeRecord = null;
     upload.resumeWanted = false;
     hideResumePrompt();
@@ -1320,6 +1487,12 @@
   tabSubmit.addEventListener("click", function () {
     showSubmitTab(false);
   });
+
+  if (tabSubmissions) {
+    tabSubmissions.addEventListener("click", function () {
+      showMySubmissions();
+    });
+  }
 
   tabGrades.addEventListener("click", function () {
     showGrade();
@@ -1499,8 +1672,10 @@
     resetSubmitState();
     setStep("files");
     setGradeTab("submit");
+    writePortalTab("submit");
     show(submitView, true);
     show(submitForm, true);
+    show(mySubmissionsPanel, false);
     show(gradePanel, false);
     show(success, false);
     window.scrollTo(0, 0);

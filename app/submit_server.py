@@ -28,7 +28,14 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from werkzeug.serving import make_server
 
 from .config import app_dir
-from .grade_publish import load_published_grade, resolve_report_path
+from .grade_publish import (
+    grade_rows,
+    load_published_grade,
+    load_student_record,
+    publish_workspace,
+    resolve_report_path,
+    retract_students,
+)
 from .lan_server import _safe_extract_zip, _web_dir, lan_ip
 
 logger = logging.getLogger("gradelab.submit")
@@ -1105,6 +1112,158 @@ class SubmitServer:
         def admin_list():
             return jsonify(self._admin_payload())
 
+        @app.get("/api/admin/grades")
+        def admin_grades():
+            if self.workspace is None:
+                return fail("workspace_missing", "当前没有工作区。", 409)
+            try:
+                payload = grade_rows(self.workspace)
+            except Exception as exc:
+                return fail("grades_failed", f"读取批改结果失败：{exc}", 500)
+            accounts = self._load_accounts().get("accounts") or {}
+            registered = {
+                _normalize_student_id(key)
+                for key in accounts
+                if _normalize_student_id(key)
+            }
+            for row in payload.get("rows") or []:
+                row["registered"] = str(row.get("student_id") or "") in registered
+            payload["registered_count"] = sum(
+                1 for row in payload.get("rows") or [] if row.get("registered")
+            )
+            payload["unregistered_count"] = sum(
+                1 for row in payload.get("rows") or [] if not row.get("registered")
+            )
+            return jsonify(payload)
+
+        @app.post("/api/admin/publish")
+        def admin_publish():
+            if self.workspace is None:
+                return fail("workspace_missing", "当前没有工作区。", 409)
+            body = request.get_json(silent=True) or {}
+            try:
+                current = grade_rows(self.workspace)
+            except Exception as exc:
+                return fail("grades_failed", f"读取批改结果失败：{exc}", 500)
+            if not current.get("has_result"):
+                return fail("no_result", "当前工作区还没有批改结果。", 409)
+            if current.get("workspace_mismatch"):
+                return fail(
+                    "workspace_mismatch",
+                    "批改结果绑定的工作区与当前提交服务工作区不一致，已禁止下发。",
+                    409,
+                )
+            if bool(body.get("all")):
+                selected = None
+            else:
+                raw = body.get("student_ids") or []
+                selected = [
+                    _normalize_student_id(item)
+                    for item in raw
+                    if _normalize_student_id(item)
+                ]
+                if not selected:
+                    return fail("no_selection", "请先勾选要下发的学生。", 400)
+            try:
+                result = publish_workspace(
+                    str(current["result_path"]),
+                    str(self.workspace),
+                    {
+                        "student_ids": selected,
+                        "confirm_workspace": True,
+                        "render_reports": False,
+                    },
+                )
+            except Exception as exc:
+                return fail("publish_failed", f"下发失败：{exc}", 500)
+            return jsonify(result)
+
+        @app.post("/api/admin/retract")
+        def admin_retract():
+            if self.workspace is None:
+                return fail("workspace_missing", "当前没有工作区。", 409)
+            body = request.get_json(silent=True) or {}
+            raw = body.get("student_ids")
+            if raw is None:
+                raw = [body.get("student_id")]
+            ids = [
+                _normalize_student_id(item)
+                for item in (raw or [])
+                if _normalize_student_id(item)
+            ]
+            if not ids:
+                return fail("no_selection", "请指定要撤回的学生。", 400)
+            try:
+                result = retract_students(self.workspace, ids)
+            except Exception as exc:
+                return fail("retract_failed", f"撤回失败：{exc}", 500)
+            return jsonify(result)
+
+        @app.get("/api/admin/students")
+        def admin_students():
+            accounts = self._load_accounts().get("accounts") or {}
+            rows = []
+            seen: set[str] = set()
+            for record in accounts.values():
+                if not isinstance(record, dict):
+                    continue
+                sid = _normalize_student_id(record.get("student_id") or "")
+                if not sid:
+                    continue
+                seen.add(sid)
+                rows.append(
+                    {
+                        "student_id": sid,
+                        "name": str(record.get("name") or ""),
+                        "class": str(record.get("class") or ""),
+                        "major": str(record.get("major") or ""),
+                        "registered": True,
+                        "last_login": str(record.get("last_login") or ""),
+                        "created_at": str(record.get("created_at") or ""),
+                    }
+                )
+            if self.workspace is not None:
+                try:
+                    grades = grade_rows(self.workspace)
+                except Exception:
+                    grades = {}
+                for row in grades.get("rows") or []:
+                    sid = str(row.get("student_id") or "")
+                    if not sid or sid in seen:
+                        continue
+                    seen.add(sid)
+                    rows.append(
+                        {
+                            "student_id": sid,
+                            "name": str(row.get("name") or ""),
+                            "class": str(row.get("class") or ""),
+                            "major": "",
+                            "registered": False,
+                            "last_login": "",
+                            "created_at": "",
+                        }
+                    )
+            rows.sort(key=lambda item: (item["student_id"], item["name"]))
+            return jsonify({"ok": True, "items": rows})
+
+        @app.get("/api/admin/report/<student_id>")
+        def admin_report(student_id: str):
+            if self.workspace is None:
+                return fail("workspace_missing", "当前没有工作区。", 409)
+            sid = _normalize_student_id(student_id)
+            record = load_student_record(self.workspace, sid, include_hidden=True)
+            if record is None:
+                return fail("report_not_found", "该学生还没有下发成绩或报告。", 404)
+            path = resolve_report_path(
+                self.workspace,
+                str(record.get("report_file") or ""),
+            )
+            if path is None:
+                return fail("report_not_found", "成绩报告单暂不可用。", 404)
+            response = send_file(path, mimetype="image/png")
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
         @app.get("/api/admin/export.xlsx")
         def admin_export():
             stream = self._admin_workbook()
@@ -1245,6 +1404,57 @@ class SubmitServer:
             session.pop("identity", None)
             return jsonify({"ok": True})
 
+        @app.get("/api/my/submissions")
+        def my_submissions():
+            if not self._token_ok():
+                return fail("bad_token", "访问口令不正确，请向老师重新获取链接。", 403)
+            identity = current_identity()
+            if identity is None:
+                return fail("identity_required", "请先登录提交端。", 401)
+            sid = _normalize_student_id(identity.get("student_id") or "")
+            if not sid:
+                return jsonify({"ok": True, "items": []})
+            rows = []
+            seen: set[str] = set()
+            for record in self._submissions():
+                if _normalize_student_id(record.get("student_id") or "") != sid:
+                    continue
+                submit_id = str(record.get("submit_id") or "")
+                if submit_id and submit_id in seen:
+                    continue
+                if submit_id:
+                    seen.add(submit_id)
+                files = record.get("files") if isinstance(record.get("files"), list) else []
+                total_size = 0
+                for item in files:
+                    if isinstance(item, dict):
+                        try:
+                            total_size += int(item.get("size") or 0)
+                        except (TypeError, ValueError):
+                            pass
+                rows.append(
+                    {
+                        "submit_id": submit_id,
+                        "created_at": str(record.get("created_at") or ""),
+                        "file_count": int(record.get("file_count") or len(files)),
+                        "total_size": total_size,
+                        "size_text": _fmt_size(total_size),
+                        "replaced": bool(record.get("replaced")),
+                    }
+                )
+            rows.sort(key=lambda item: item["created_at"], reverse=True)
+            for index, row in enumerate(rows):
+                if index > 0:
+                    row["status"] = "old"
+                    row["status_label"] = "被覆盖的旧版本"
+                elif row["replaced"]:
+                    row["status"] = "covered"
+                    row["status_label"] = "已覆盖上次"
+                else:
+                    row["status"] = "received"
+                    row["status_label"] = "已收到"
+            return jsonify({"ok": True, "items": rows})
+
         @app.get("/api/my/grade")
         def my_grade():
             if not self._token_ok():
@@ -1255,14 +1465,38 @@ class SubmitServer:
             if self.workspace is None:
                 return jsonify({"ok": True, "published": False})
             student_id = _normalize_student_id(identity.get("student_id") or "")
+            hidden = load_student_record(
+                self.workspace, student_id, include_hidden=True
+            )
+            if hidden is not None and not hidden.get("visible", True):
+                return jsonify(
+                    {
+                        "ok": True,
+                        "published": False,
+                        "state": "retracted",
+                        "message": "老师暂未公开成绩。",
+                    }
+                )
             record = load_published_grade(self.workspace, student_id)
             if record is None:
-                return jsonify({"ok": True, "published": False})
-            report_url = "/api/my/report.png" if record.get("report_file") else ""
+                return jsonify(
+                    {
+                        "ok": True,
+                        "published": False,
+                        "state": "unpublished",
+                        "message": "老师尚未下发本次成绩。",
+                    }
+                )
+            report_url = ""
+            if record.get("report_file") and resolve_report_path(
+                self.workspace, str(record.get("report_file") or "")
+            ):
+                report_url = "/api/my/report.png"
             return jsonify(
                 {
                     "ok": True,
                     "published": True,
+                    "state": "published",
                     "title": str(record.get("title") or "本次批改"),
                     "score": record.get("score"),
                     "level": str(record.get("level") or ""),

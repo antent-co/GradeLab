@@ -624,6 +624,12 @@ class LanServer:
                 generate_summary=False,
                 mode="teaching" if mode == "teaching" else "engineering",
                 template_prompt=template_prompt,
+                risk_ai_review=bool(
+                    (self.config or {}).get("grading.risk_ai_review", True)
+                ),
+                risk_ai_sample=int(
+                    (self.config or {}).get("grading.risk_ai_sample", 10) or 0
+                ),
                 progress=progress,
             )
             records = []
