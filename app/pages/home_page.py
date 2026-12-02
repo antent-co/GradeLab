@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -36,15 +37,18 @@ from PySide6.QtWidgets import (
 from ..config import Config
 from ..excel_service import ExcelError, find_student_roster, read_student_list
 from ..grading_service import SUPPORTED_EXT, collect_submissions
+from ..lan_server import lan_ip, lan_server
+from ..lan_submit_dialog import LanSubmitDialog
 from ..llm_client import LLMError, resolve_api_config
 from ..models import Student
 from ..preview_dialog import SubmissionPreviewDialog
 from ..result_dialog import GradingResultDialog
 from ..store import ProjectStore
+from ..submit_server import submit_server
 from ..template_picker import TemplatePickerPopup
 from ..template_preview import render_imported_html
 from ..template_store import TemplateStore
-from ..widgets import ModePill, ShimmerBar, fade_in
+from ..widgets import ModePill, ShimmerBar, ToggleSwitch, fade_in
 from ..workers import AiImportWorker, GradingWorker
 
 
@@ -102,6 +106,8 @@ class HomePage(QWidget):
         self._elapsed.timeout.connect(self._tick_elapsed)
 
         self.workspace: Path | None = None
+        self._lan_dialog: LanSubmitDialog | None = None
+        self._lan_switch_sync = False
         saved = str(self.config.get("app.last_workspace", "") or "")
         if saved and Path(saved).is_dir():
             self.workspace = Path(saved)
@@ -204,42 +210,86 @@ class HomePage(QWidget):
         self.input.submitted.connect(self._send)
         lay.addWidget(self.input)
 
-        bar = QHBoxLayout()
-        bar.setSpacing(6)
-
+        content_row = QHBoxLayout()
+        content_row.setSpacing(8)
         self.btn_ws = QPushButton("工作区：未选择")
         self.btn_ws.setObjectName("Chip")
         self.btn_ws.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ws.clicked.connect(self._choose_workspace)
-        bar.addWidget(self.btn_ws)
+        content_row.addWidget(self.btn_ws)
 
         self.btn_students = QPushButton("名单：未导入")
         self.btn_students.setObjectName("Chip")
         self.btn_students.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_students.clicked.connect(self._import_students)
-        bar.addWidget(self.btn_students)
+        content_row.addWidget(self.btn_students)
 
-        bar.addStretch(1)
+        content_row.addStretch(1)
 
         self.lbl_status = QLabel("准备就绪")
         self.lbl_status.setObjectName("Muted")
-        bar.addWidget(self.lbl_status)
+        content_row.addWidget(self.lbl_status)
+        lay.addLayout(content_row)
+
+        divider = QFrame()
+        divider.setObjectName("Divider")
+        lay.addWidget(divider)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+
+        lan_box = QWidget()
+        lan_lay = QHBoxLayout(lan_box)
+        lan_lay.setContentsMargins(0, 0, 0, 0)
+        lan_lay.setSpacing(6)
+        self.lbl_lan_switch = QLabel("局域网工作区")
+        self.lbl_lan_switch.setObjectName("Muted")
+        lan_lay.addWidget(self.lbl_lan_switch)
+        self.sw_lan = ToggleSwitch()
+        self.sw_lan.setAccessibleName("局域网工作区")
+        self.sw_lan.setToolTip("开启后以当前工作区启动学生提交服务")
+        self.sw_lan.toggled.connect(self._on_lan_switch_toggled)
+        lan_lay.addWidget(self.sw_lan)
+        bar.addWidget(lan_box)
+
+        self.btn_submit_admin = QPushButton("管理 / 查看局域网文件")
+        self.btn_submit_admin.setObjectName("Ghost")
+        self.btn_submit_admin.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_submit_admin.setFixedHeight(36)
+        self.btn_submit_admin.clicked.connect(self._open_submit_admin)
+        self.btn_submit_admin.setEnabled(False)
+        self.btn_submit_admin.setToolTip("先开启局域网工作区")
+        bar.addWidget(self.btn_submit_admin)
+
+        self.btn_submit_open = QPushButton("打开提交目录")
+        self.btn_submit_open.setObjectName("Ghost")
+        self.btn_submit_open.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_submit_open.setFixedHeight(36)
+        self.btn_submit_open.clicked.connect(self._open_submit_dir)
+        self.btn_submit_open.hide()
+        bar.addWidget(self.btn_submit_open)
+
+        bar.addStretch(1)
 
         self.btn_preview = QPushButton("预览")
         self.btn_preview.setObjectName("Ghost")
         self.btn_preview.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_preview.setFixedHeight(36)
         self.btn_preview.setToolTip("预览学生作业类型、文件清单与内容（本地，不调用 API）")
         self.btn_preview.clicked.connect(self._preview_submissions)
         bar.addWidget(self.btn_preview)
 
         self.btn_stop = QPushButton("停止")
         self.btn_stop.setObjectName("Ghost")
+        self.btn_stop.setFixedHeight(36)
         self.btn_stop.hide()
         self.btn_stop.clicked.connect(self._stop)
         bar.addWidget(self.btn_stop)
 
-        self.btn_send = QPushButton("→")
-        self.btn_send.setObjectName("SendCircle")
+        self.btn_send = QPushButton("开始批改")
+        self.btn_send.setObjectName("Primary")
+        self.btn_send.setStyleSheet("padding-left: 14px; padding-right: 14px;")
+        self.btn_send.setFixedHeight(36)
         self.btn_send.setToolTip("开始批改（Ctrl + Enter）")
         self.btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_send.clicked.connect(self._send)
@@ -280,6 +330,7 @@ class HomePage(QWidget):
     def set_glass_mode(self, mode: str) -> None:
         self.progress.set_mode(mode)
         self.mode_pill.set_theme(mode)
+        self.sw_lan.set_mode(mode)
         if hasattr(self, "composer_shadow"):
             self.composer_shadow.setColor(
                 QColor(0, 0, 0, 130) if mode == "dark" else QColor(15, 17, 21, 26)
@@ -498,12 +549,38 @@ class HomePage(QWidget):
 
     def _refresh_chips(self) -> None:
         prefix = "作答目录" if self._mode == "teaching" else "工作区"
-        if self.workspace:
+        lan_active = bool(
+            submit_server.running
+            and submit_server.workspace
+            and self.workspace
+            and submit_server.workspace.resolve() == self.workspace.resolve()
+        )
+        if lan_active and self.workspace is not None:
+            port = submit_server.port
+            self.btn_ws.setText(
+                f"局域网工作区：{self.workspace.name} · 提交端 {port}"
+            )
+            self.btn_ws.setToolTip(
+                f"学生提交端：\n{submit_server.submit_url()}\n\n"
+                f"教师批改端（另一个服务）：\n{self._batch_url()}"
+            )
+        elif self.workspace:
             self.btn_ws.setText(f"{prefix}：{self.workspace.name or self.workspace}")
             self.btn_ws.setToolTip(str(self.workspace))
         else:
             self.btn_ws.setText(f"{prefix}：未选择")
             self.btn_ws.setToolTip("")
+        self.btn_submit_open.setVisible(lan_active)
+
+        running = bool(submit_server.running)
+        self.btn_submit_admin.setEnabled(running)
+        if running:
+            self.btn_submit_admin.setToolTip(
+                f"打开本机提交管理后台（127.0.0.1:{submit_server.port}/admin，仅本机可访问）"
+            )
+        else:
+            self.btn_submit_admin.setToolTip("先开启局域网工作区")
+        self._set_lan_switch(running)
 
         self.btn_students.setText(
             f"名单：{len(self.students)} 人" if self.students else "名单：未导入"
@@ -716,26 +793,99 @@ class HomePage(QWidget):
     # ------------------------------------------------------------- actions
     def set_workspace(self, path: str) -> None:
         p = Path(path)
-        if p.is_dir():
-            self.workspace = p
-            self.config.set("app.last_workspace", str(p))
-            self.config.save()
-            if not self.students:
-                found = find_student_roster(p)
-                if found:
-                    roster_path, roster = found
-                    self.students = list(roster)
-                    self._append(
-                        f"已自动识别名单：{roster_path.name}（{len(roster)} 人）", "ai"
-                    )
+        if not p.is_dir():
+            return
+        if submit_server.running:
+            active = submit_server.workspace
+            if active is None or active.resolve() != p.resolve():
+                # 只做安全停机；局域网起停由开关和「局域网工作区…」菜单负责。
+                self._stop_lan_submit(quiet=True)
+        self.workspace = p
+        self.config.set("app.last_workspace", str(p))
+        self.config.save()
+        if not self.students:
+            found = find_student_roster(p)
+            if found:
+                roster_path, roster = found
+                self.students = list(roster)
+                self._append(
+                    f"已自动识别名单：{roster_path.name}（{len(roster)} 人）", "ai"
+                )
+        self._refresh_chips()
+
+    def _set_lan_switch(self, checked: bool) -> None:
+        """只同步开关显示，不再反向触发启动/停止。"""
+        self._lan_switch_sync = True
+        previous = self.sw_lan.blockSignals(True)
+        try:
+            self.sw_lan.setChecked(bool(checked))
+        finally:
+            self.sw_lan.blockSignals(previous)
+            self._lan_switch_sync = False
+
+    def _on_lan_switch_toggled(self, checked: bool) -> None:
+        if self._lan_switch_sync:
+            return
+        if not checked:
+            self._stop_lan_submit()
+            return
+        if self.workspace is None or not self.workspace.is_dir():
+            self._set_lan_switch(False)
+            QMessageBox.information(
+                self,
+                "先选择工作区",
+                "开启局域网工作区前，请先选择学生项目所在目录。",
+            )
+            self._choose_lan_workspace()
+            return
+        self._start_lan_submit(self.workspace)
+
+    def _start_lan_submit(self, workspace: Path | None = None) -> bool:
+        target = Path(workspace) if workspace is not None else self.workspace
+        if target is None or not target.is_dir():
+            self._set_lan_switch(False)
             self._refresh_chips()
+            return False
+        if submit_server.running:
+            active = submit_server.workspace
+            if active is not None and active.resolve() == target.resolve():
+                self._refresh_chips()
+                return True
+            submit_server.stop()
+        try:
+            info = submit_server.start(self.config, target)
+        except (OSError, ValueError) as exc:
+            submit_server.stop()
+            self._refresh_chips()
+            self.lbl_status.setText("局域网工作区开启失败")
+            QMessageBox.warning(
+                self,
+                "无法开启局域网工作区",
+                f"提交服务启动失败：{exc}\n\n开关已回到关闭状态。",
+            )
+            return False
+        self._refresh_chips()
+        self.lbl_status.setText(
+            f"局域网工作区已开启（提交端 {info.get('port')}）"
+        )
+        return True
 
     def _choose_workspace(self) -> None:
+        menu = QMenu(self)
+        act_local = menu.addAction("本地工作区…")
+        act_lan = menu.addAction("局域网工作区…")
+        chosen = menu.exec(self.btn_ws.mapToGlobal(self.btn_ws.rect().bottomLeft()))
+        if chosen is act_local:
+            self._choose_local_workspace()
+        elif chosen is act_lan:
+            self._choose_lan_workspace()
+
+    def _pick_workspace_path(self) -> str:
+        """选目录（含“外层壳下钻”询问），本地与局域网分支共用。"""
         start = str(self.workspace) if self.workspace else ""
         path = QFileDialog.getExistingDirectory(self, "选择工作区（学生项目所在目录）", start)
         if not path:
-            return
-
+            return ""
         suggestion = self._find_nested_workspace(Path(path))
         if suggestion is not None:
             child, count = suggestion
@@ -749,9 +899,91 @@ class HomePage(QWidget):
             )
             if answer == QMessageBox.StandardButton.Yes:
                 path = str(child)
+        return path
 
+    def _choose_local_workspace(self) -> None:
+        # 选「本地工作区」即关闭局域网提交：先停服回关，再选目录。
+        self._stop_lan_submit(quiet=True)
+        path = self._pick_workspace_path()
+        if not path:
+            self._refresh_chips()
+            return
         self.set_workspace(path)
         self._append(f"已选择工作区：{path}", "ai")
+
+    def _batch_url(self) -> str:
+        batch_port = int(self.config.get("lan.port", 8765) or 8765)
+        address = lan_server.address()
+        return address or f"http://{lan_ip()}:{batch_port}/"
+
+    def _lan_submit_info(self, info: dict) -> dict:
+        data = dict(info or {})
+        data["batch_port"] = int(self.config.get("lan.port", 8765) or 8765)
+        data["batch_url"] = self._batch_url()
+        return data
+
+    def _choose_lan_workspace(self) -> None:
+        path = self._pick_workspace_path()
+        if not path:
+            self._refresh_chips()
+            return
+        if submit_server.running:
+            submit_server.stop()
+        try:
+            info = submit_server.start(self.config, path)
+        except (OSError, ValueError) as exc:
+            submit_server.stop()
+            self._refresh_chips()
+            QMessageBox.warning(self, "无法启动提交服务", str(exc))
+            return
+        self.set_workspace(path)
+        self._refresh_chips()
+        self._lan_dialog = LanSubmitDialog(self._lan_submit_info(info), self)
+        self._lan_dialog.stop_requested.connect(self._stop_lan_submit)
+        self._lan_dialog.restart_requested.connect(self._restart_lan_submit)
+        self._lan_dialog.exec()
+        self._lan_dialog = None
+        self._refresh_chips()
+
+    def _restart_lan_submit(self) -> None:
+        if self._lan_dialog is None:
+            return
+        workspace = submit_server.workspace
+        if workspace is None:
+            return
+        submit_server.stop()
+        try:
+            info = submit_server.start(self.config, workspace)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "重启提交页失败", str(exc))
+            self._lan_dialog.mark_stopped()
+            self._refresh_chips()
+            return
+        info = self._lan_submit_info(info)
+        self._lan_dialog.refresh_info(info)
+        self._refresh_chips()
+        QMessageBox.information(
+            self,
+            "提交页已重启",
+            f"提交端实际使用端口：{info.get('port')}",
+        )
+
+    def _stop_lan_submit(self, quiet: bool = False) -> None:
+        was_running = submit_server.running
+        submit_server.stop()
+        if was_running and not quiet:
+            self.lbl_status.setText("局域网提交服务已停止")
+        self._refresh_chips()
+
+    def _open_submit_dir(self) -> None:
+        self._open_workspace_folder()
+
+    def _open_submit_admin(self) -> None:
+        if not submit_server.running or submit_server.port <= 0:
+            return
+        QDesktopServices.openUrl(
+            QUrl(f"http://127.0.0.1:{submit_server.port}/admin")
+        )
 
     def _preview_submissions(self) -> None:
         if self._mode != "engineering":
@@ -906,6 +1138,7 @@ class HomePage(QWidget):
 
     def shutdown(self) -> None:
         """退出前中止后台线程，避免线程未结束时销毁窗口导致崩溃。"""
+        submit_server.stop()
         self._elapsed.stop()
         if self.worker is not None:
             self.worker.cancel()

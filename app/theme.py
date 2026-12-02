@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import sys
+import tempfile
+from pathlib import Path
 from string import Template
 
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import QApplication
 
 FONT_FAMILY = "Microsoft YaHei UI"
@@ -311,12 +314,70 @@ QComboBox {
     background: $input_glass;
     border: 1px solid $border;
     border-radius: ${r}px;
-    padding: 6px 10px;
+    padding: 6px 30px 6px 10px;
     min-height: 22px;
     color: $text;
     font-size: ${fs}px;
 }
 QComboBox:hover { border-color: $accent; }
+QComboBox:focus { border: 1px solid $accent; }
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 26px;
+    border: none;
+    background: transparent;
+}
+QSpinBox, QDoubleSpinBox, QAbstractSpinBox {
+    background: $input_glass;
+    border: 1px solid $border;
+    border-radius: ${r}px;
+    padding: 6px 30px 6px 10px;
+    min-height: 22px;
+    color: $text;
+    font-size: ${fs}px;
+    selection-background-color: $accent;
+    selection-color: #ffffff;
+}
+QSpinBox:hover, QDoubleSpinBox:hover, QAbstractSpinBox:hover,
+QSpinBox:focus, QDoubleSpinBox:focus, QAbstractSpinBox:focus {
+    border-color: $accent;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QAbstractSpinBox::up-button,
+QSpinBox::down-button, QDoubleSpinBox::down-button, QAbstractSpinBox::down-button {
+    subcontrol-origin: border;
+    width: 24px;
+    height: 17px;
+    border: none;
+    background: transparent;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QAbstractSpinBox::up-button {
+    subcontrol-position: top right;
+    border-top-right-radius: ${r}px;
+}
+QSpinBox::down-button, QDoubleSpinBox::down-button, QAbstractSpinBox::down-button {
+    subcontrol-position: bottom right;
+    border-bottom-right-radius: ${r}px;
+}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QAbstractSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover,
+QAbstractSpinBox::down-button:hover { background: $hover; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QAbstractSpinBox::up-arrow {
+    image: url("$arrow_up");
+    width: 9px; height: 5px;
+    background: transparent;
+}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QAbstractSpinBox::down-arrow {
+    image: url("$arrow_down");
+    width: 9px; height: 5px;
+    background: transparent;
+}
+QComboBox::down-arrow {
+    image: url("$arrow_down");
+    width: 9px; height: 5px;
+    background: transparent;
+}
 QComboBox QAbstractItemView {
     background: $surface;
     color: $text;
@@ -345,7 +406,12 @@ QRadioButton::indicator {
     background: $input_bg;
 }
 QRadioButton::indicator:hover { border-color: $accent; }
-QRadioButton::indicator:checked { border: 5px solid $accent; background: $surface; }
+QRadioButton::indicator:checked {
+    width: 6px; height: 6px;
+    border: 5px solid $accent;
+    border-radius: 8px;
+    background: $surface;
+}
 
 QSlider::groove:horizontal { height: 3px; background: $border; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: $accent; border-radius: 2px; }
@@ -566,12 +632,47 @@ def resolve_mode(mode: str) -> str:
     return "dark" if mode == "dark" else "light"
 
 
+_ARROW_CACHE: dict[tuple[str, str], str] = {}
+
+
+def _ensure_arrow_icon(color: str, direction: str) -> str:
+    """QSS 不支持 CSS 三角/data URI，运行时生成主题色小箭头供 url() 使用。"""
+    key = (str(color), direction)
+    cached = _ARROW_CACHE.get(key)
+    if cached:
+        return cached
+    safe = "".join(ch for ch in str(color).lstrip("#") if ch.isalnum()) or "muted"
+    path = Path(tempfile.gettempdir()) / f"gradelab_arrow_{direction}_{safe}.png"
+    try:
+        if not path.is_file():
+            pixmap = QPixmap(18, 10)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(color))
+            if direction == "up":
+                points = [QPointF(9, 1), QPointF(17, 9), QPointF(1, 9)]
+            else:
+                points = [QPointF(1, 1), QPointF(17, 1), QPointF(9, 9)]
+            painter.drawPolygon(QPolygonF(points))
+            painter.end()
+            if not pixmap.save(str(path), "PNG"):
+                return ""
+    except Exception:
+        return ""
+    _ARROW_CACHE[key] = path.as_posix()
+    return _ARROW_CACHE[key]
+
+
 def build_qss(
     palette: dict,
     font_size: int,
     scale: float,
     font_color: str = "",
     bg_color: str = "",
+    arrow_up: str = "",
+    arrow_down: str = "",
 ) -> str:
     p = dict(palette)
     if font_color:
@@ -594,6 +695,8 @@ def build_qss(
         r=s(12),
         rl=s(20),
         rx=s(28),
+        arrow_up=arrow_up,
+        arrow_down=arrow_down,
     )
 
 
@@ -605,7 +708,19 @@ def apply(app: QApplication, config) -> None:
     bg_color = str(config.get("theme.background_color") or "")
 
     palette = PALETTES[resolve_mode(mode)]
-    app.setStyleSheet(build_qss(palette, font_size, scale, font_color, bg_color))
+    arrow_up = _ensure_arrow_icon(palette["text_muted"], "up")
+    arrow_down = _ensure_arrow_icon(palette["text_muted"], "down")
+    app.setStyleSheet(
+        build_qss(
+            palette,
+            font_size,
+            scale,
+            font_color,
+            bg_color,
+            arrow_up,
+            arrow_down,
+        )
+    )
 
     font = QFont(FONT_FAMILY)
     font.setPixelSize(max(10, int(round(font_size * scale))))

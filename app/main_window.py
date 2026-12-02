@@ -172,6 +172,7 @@ class MainWindow(QMainWindow):
         self.home.mode_changed.connect(self.root.set_mode_theme)
         mode = theme.resolve_mode(str(self.config.get("theme.mode", "system")))
         self.home.set_glass_mode(mode)
+        self.settings.set_theme_mode(mode)
         self.btn_new_task.set_theme(mode)
         self.root.set_mode_theme(str(self.config.get("app.mode", "engineering")))
         self.root.set_background_image(
@@ -632,6 +633,7 @@ class MainWindow(QMainWindow):
             str(self.config.get("theme.background_image", "") or "")
         )
         self.home.set_glass_mode(mode)
+        self.settings.set_theme_mode(mode)
         self.btn_new_task.set_theme(mode)
         self._apply_nav_indicator_theme()
         self._sync_window_buttons(mode)

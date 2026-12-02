@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>GradeLab · 提交端</title>
+<link rel="stylesheet" href="/assets/submit.css">
+</head>
+<body>
+<div class="page">
+  <header class="head">
+    <div class="tag head-tag">提交端</div>
+    <h1>GradeLab · 提交端</h1>
+    <p class="sub">仅用于提交作业；批改与成绩请用教师桌面端。</p>
+  </header>
+
+  <ol class="steps" id="steps" aria-label="提交进度">
+    <li class="step on" data-step="token"><i>1</i><span>口令</span></li>
+    <li class="step" data-step="account"><i>2</i><span>账号</span></li>
+    <li class="step" data-step="files"><i>3</i><span>提交</span></li>
+    <li class="step" data-step="done"><i>4</i><span>完成</span></li>
+  </ol>
+
+  <div id="pageError" class="error-box hidden" role="alert"></div>
+
+  <section id="tokenBox" class="notice hidden">
+    <label for="tokenInput">访问口令</label>
+    <input id="tokenInput" type="text" inputmode="text" autocomplete="one-time-code"
+           placeholder="请输入老师提供的 6 位口令" maxlength="12">
+    <button id="tokenBtn" class="primary" type="button">进入提交端</button>
+    <p class="hint">没有口令无法进入；请向老师索取。</p>
+  </section>
+
+  <section id="identityView" class="card hidden">
+    <div class="auth-tabs">
+      <button id="tabLogin" class="auth-tab on" type="button">登录</button>
+      <button id="tabRegister" class="auth-tab" type="button">注册</button>
+    </div>
+
+    <form id="loginForm" novalidate>
+      <h2 class="section-title">登录提交端</h2>
+      <p class="hint">学号是账号；跨工作区通用，换手机也能登录。</p>
+      <div class="field">
+        <label for="loginSid">学号 <b>*</b></label>
+        <input id="loginSid" type="text" maxlength="32" inputmode="text"
+               autocomplete="username" placeholder="字母或数字，2~32 位">
+      </div>
+      <div class="field">
+        <label for="loginPassword">密码 <b>*</b></label>
+        <input id="loginPassword" type="password" maxlength="64"
+               autocomplete="current-password" placeholder="请输入密码">
+      </div>
+      <div id="loginError" class="error-box hidden" role="alert"></div>
+      <button id="loginBtn" class="primary" type="submit">登录</button>
+      <p class="hint center">还没有账号？点上方「注册」。</p>
+    </form>
+
+    <form id="registerForm" class="hidden" novalidate>
+      <h2 class="section-title">注册账号</h2>
+      <p class="hint">姓名注册后确定，本轮不支持改名。</p>
+      <div class="field">
+        <label for="regName">姓名 <b>*</b></label>
+        <input id="regName" type="text" maxlength="32" autocomplete="name"
+               placeholder="请填写真实姓名">
+      </div>
+      <div class="field">
+        <label for="regSid">学号 <b>*</b></label>
+        <input id="regSid" type="text" maxlength="32" inputmode="text"
+               autocomplete="off" placeholder="字母或数字，2~32 位">
+        <div id="registerSidError" class="field-error hidden" role="alert"></div>
+        <button id="registerToLogin" class="link-btn hidden" type="button">去登录</button>
+      </div>
+      <div class="field">
+        <label for="regClass">班级 <span class="optional">选填</span></label>
+        <input id="regClass" type="text" maxlength="32" placeholder="例如：计科 2301">
+      </div>
+      <div class="field">
+        <label for="regMajor">专业 <span class="optional">选填</span></label>
+        <input id="regMajor" type="text" maxlength="32" placeholder="例如：计算机科学与技术">
+      </div>
+      <div class="field">
+        <label for="regPassword">密码 <b>*</b></label>
+        <input id="regPassword" type="password" maxlength="64"
+               autocomplete="new-password" placeholder="6~64 位，首尾空格会被忽略">
+      </div>
+      <div class="field">
+        <label for="regPassword2">确认密码 <b>*</b></label>
+        <input id="regPassword2" type="password" maxlength="64"
+               autocomplete="new-password" placeholder="请再次输入密码">
+      </div>
+      <div id="registerError" class="error-box hidden" role="alert"></div>
+      <div class="register-actions">
+        <button id="registerBtn" class="primary" type="submit">注册并开始提交</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="submitView" class="hidden">
+    <div class="identity-bar">
+      <span>提交端 · <b id="who">—</b></span>
+      <button id="switchBtn" class="link-btn" type="button">退出登录</button>
+    </div>
+
+    <form id="submitForm" class="card" novalidate>
+      <h2 class="section-title">提交文件</h2>
+      <div id="resumeBox" class="resume-box hidden" role="status">
+        <div class="resume-text">
+          <b>检测到上次未完成的提交</b>
+          <span id="resumeMeta"></span>
+        </div>
+        <div class="resume-actions">
+          <button id="resumeBtn" class="link-btn" type="button">继续上传</button>
+          <button id="resumeDropBtn" class="link-btn" type="button">放弃</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>作业文件 <b>*</b></label>
+        <input id="files" name="files" type="file" multiple class="hidden"
+               accept=".zip,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.png,.jpg,.jpeg">
+        <button type="button" id="pickBtn" class="pick">选择文件（可多选）</button>
+        <p class="err" data-for="files"></p>
+        <p id="fileSummary" class="file-summary hidden"></p>
+        <div id="fileEmpty" class="file-empty">
+          <b>还没有选择文件</b>
+          <span>点上方「选择文件」一次可选 1–10 个；单个不超过 80MB，总计不超过 200MB。</span>
+        </div>
+        <ul id="fileList" class="files"></ul>
+        <p class="hint file-format">支持 zip / pdf / doc / docx / ppt / pptx / xls / xlsx / txt / md / png / jpg</p>
+        <p class="hint file-limit">单文件 ≤80MB · 最多 10 个 · 总计 ≤200MB</p>
+      </div>
+
+      <div id="formError" class="error-box hidden" role="alert"></div>
+      <div id="upProgress" class="progress hidden" aria-hidden="true"><i id="upBar"></i></div>
+      <div id="pausedBox" class="pause-box hidden" role="alert">
+        <span>已暂停，已传进度已保留。</span>
+        <button id="resumeUploadBtn" class="link-btn" type="button">继续上传</button>
+      </div>
+      <button id="submitBtn" class="primary" type="submit">提交</button>
+      <p id="formStatus" class="hint center">提交后请等待页面提示，不要重复点击。</p>
+    </form>
+  </section>
+
+  <section id="success" class="card success hidden" aria-live="polite">
+    <div class="check">✓</div>
+    <h2>已收到</h2>
+    <dl class="success-grid">
+      <div><dt>提交人</dt><dd id="okName">—</dd></div>
+      <div><dt>学号</dt><dd id="okSid">—</dd></div>
+      <div><dt>班级</dt><dd id="okClass">—</dd></div>
+      <div><dt>文件数</dt><dd id="okCount">0</dd></div>
+      <div class="wide"><dt>提交时间</dt><dd id="okTime">—</dd></div>
+    </dl>
+    <p id="okReplaced" class="covered hidden">已覆盖上次提交。</p>
+    <p class="hint">老师已收到你的作业，可以关闭此页面。</p>
+    <button id="againBtn" class="secondary" type="button">重新提交</button>
+    <p class="hint">同一学号再次提交会覆盖上次提交。</p>
+  </section>
+
+  <footer class="foot">GradeLab · 提交端 · 仅用于提交到老师指定的工作区</footer>
+</div>
+<script src="/assets/submit.js"></script>
+</body>
+</html>

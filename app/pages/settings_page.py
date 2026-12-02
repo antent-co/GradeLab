@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import socket
 import time
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
@@ -9,7 +10,6 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QCheckBox,
     QColorDialog,
     QComboBox,
     QFileDialog,
@@ -38,11 +38,33 @@ from ..config import (
 from ..contract import GRADING_JSON_SCHEMA, TABLE_PARSE_SYSTEM
 from ..lan_server import lan_server
 from ..llm_client import LLMError, request_candidates, resolve_api_config
+from ..submit_server import submit_server
 from .. import theme as theme_module
 from ..transitions import AnimatedDialog
 from ..update_check import GITHUB_REPO_URL, GITHUB_RELEASES_URL, is_newer
-from ..widgets import show_toast
+from ..widgets import ToggleSwitch, show_toast
 from ..workers import ApiTestWorker, UpdateCheckWorker
+
+
+def validate_submit_port(
+    value, batch_port, occupied: bool = False
+) -> tuple[bool, str]:
+    """提交页端口校验（纯函数，供设置页与代码层断言共用）。"""
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return False, "端口必须是 1024–65535 的整数。"
+    if port < 1024 or port > 65535:
+        return False, "端口必须是 1024–65535 的整数。"
+    try:
+        batch = int(batch_port)
+    except (TypeError, ValueError):
+        batch = 8765
+    if port == batch:
+        return False, "与局域网批改端口冲突，请换一个端口。"
+    if occupied:
+        return False, f"端口 {port} 正被其他程序占用，请换一个端口。"
+    return True, ""
 
 
 class SettingsPage(QWidget):
@@ -54,6 +76,7 @@ class SettingsPage(QWidget):
         self.test_worker: ApiTestWorker | None = None
         self._update_worker: UpdateCheckWorker | None = None
         self._syncing = False
+        self._switches: list[ToggleSwitch] = []
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -70,6 +93,13 @@ class SettingsPage(QWidget):
 
         self._build_ui()
         self._sync_from_config()
+        self.set_theme_mode(
+            theme_module.resolve_mode(str(self.config.get("theme.mode", "system")))
+        )
+
+    def set_theme_mode(self, mode: str) -> None:
+        for switch in self._switches:
+            switch.set_mode(mode)
 
     # ------------------------------------------------------------------ UI
     def _section(self, text: str) -> QLabel:
@@ -81,6 +111,21 @@ class SettingsPage(QWidget):
         label = QLabel(text)
         label.setObjectName("FieldLabel")
         return label
+
+    def _switch_row(self, text: str, switch: ToggleSwitch) -> QWidget:
+        """文字在左、滑动开关固定靠右；开关宽度不随文案变化。"""
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        switch.setAccessibleName(text)
+        lay.addWidget(label, 1)
+        lay.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.setMinimumHeight(36)
+        self._switches.append(switch)
+        return row
 
     def _card(self) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -113,6 +158,7 @@ class SettingsPage(QWidget):
         content.setSpacing(14)
         content.addWidget(self._build_api_card())
         content.addWidget(self._build_lan_card())
+        content.addWidget(self._build_submit_card())
         content.addWidget(self._build_theme_card())
         content.addWidget(self._build_about_card())
         content.addStretch(1)
@@ -247,9 +293,9 @@ class SettingsPage(QWidget):
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
-        self.chk_lan = QCheckBox("启用局域网批改（Beta）")
+        self.chk_lan = ToggleSwitch()
         self.chk_lan.toggled.connect(self._on_lan_toggle)
-        lay.addWidget(self.chk_lan)
+        lay.addWidget(self._switch_row("启用局域网批改（Beta）", self.chk_lan))
 
         port_row = QHBoxLayout()
         port_row.setSpacing(10)
@@ -266,9 +312,13 @@ class SettingsPage(QWidget):
         port_row.addStretch(1)
         lay.addLayout(port_row)
 
-        self.chk_lan_gate = QCheckBox("启用访问口令（通过后才能登录 / 注册）")
+        self.chk_lan_gate = ToggleSwitch()
         self.chk_lan_gate.toggled.connect(self._on_lan_gate)
-        lay.addWidget(self.chk_lan_gate)
+        lay.addWidget(
+            self._switch_row(
+                "启用访问口令（通过后才能登录 / 注册）", self.chk_lan_gate
+            )
+        )
 
         gate_row = QHBoxLayout()
         gate_row.setSpacing(10)
@@ -305,18 +355,21 @@ class SettingsPage(QWidget):
         lay.addWidget(self.ed_gate_code)
 
         self.lbl_gate_current = QLabel("")
-        self.lbl_gate_current.setObjectName("Caption")
+        self.lbl_gate_current.setObjectName("Muted")
         self.lbl_gate_current.setWordWrap(True)
         self.lbl_gate_current.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         lay.addWidget(self.lbl_gate_current)
 
-        self.chk_lan_share = QCheckBox(
-            "允许访客复用本机 API Key（服务端加密保存，不下发浏览器）"
-        )
+        self.chk_lan_share = ToggleSwitch()
         self.chk_lan_share.toggled.connect(self._on_lan_share)
-        lay.addWidget(self.chk_lan_share)
+        lay.addWidget(
+            self._switch_row(
+                "允许访客复用本机 API Key（服务端加密保存，不下发浏览器）",
+                self.chk_lan_share,
+            )
+        )
 
         addr_row = QHBoxLayout()
         addr_row.setSpacing(10)
@@ -341,9 +394,173 @@ class SettingsPage(QWidget):
         lay.addWidget(self.lbl_lan_status)
         return card
 
+    def _build_submit_card(self) -> QFrame:
+        card, lay = self._card()
+        lay.addWidget(self._section("局域网提交"))
+
+        hint = QLabel(
+            "独立于「局域网批改」的学生提交页：在主页工作区选择「局域网工作区」时启动。"
+            "两个服务端口不能相同；地址形如 http://本机IP:端口/?t=口令。"
+        )
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        port_row = QHBoxLayout()
+        port_row.setSpacing(10)
+        port_row.addWidget(self._field("提交页端口"))
+        self.sp_submit_port = QSpinBox()
+        self.sp_submit_port.setRange(1024, 65535)
+        self.sp_submit_port.setFixedWidth(110)
+        self.sp_submit_port.setKeyboardTracking(False)
+        try:
+            initial_port = int(self.config.get("lan.submit_port", 8766) or 8766)
+        except (TypeError, ValueError):
+            initial_port = 8766
+        self.sp_submit_port.setValue(initial_port)
+        self.sp_submit_port.editingFinished.connect(self._save_submit_port)
+        self.sp_submit_port.valueChanged.connect(lambda _v: self._refresh_submit_ui())
+        port_row.addWidget(self.sp_submit_port)
+        port_caption = QLabel("默认 8766，范围 1024–65535；不能与局域网批改端口相同")
+        port_caption.setObjectName("Caption")
+        port_row.addWidget(port_caption)
+        port_row.addStretch(1)
+        lay.addLayout(port_row)
+
+        self.chk_submit_gate = ToggleSwitch()
+        self.chk_submit_gate.toggled.connect(self._on_submit_gate)
+        lay.addWidget(
+            self._switch_row("提交页要求访问口令（默认开启）", self.chk_submit_gate)
+        )
+        self.lbl_submit_gate_hint = QLabel("")
+        self.lbl_submit_gate_hint.setObjectName("Muted")
+        self.lbl_submit_gate_hint.setWordWrap(True)
+        lay.addWidget(self.lbl_submit_gate_hint)
+
+        self.lbl_submit_current = QLabel("")
+        self.lbl_submit_current.setObjectName("Caption")
+        self.lbl_submit_current.setWordWrap(True)
+        self.lbl_submit_current.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        current_row = QHBoxLayout()
+        current_row.setSpacing(8)
+        current_row.addWidget(self.lbl_submit_current, 1)
+        self.btn_submit_restart = QPushButton("重启提交页")
+        self.btn_submit_restart.setObjectName("Ghost")
+        self.btn_submit_restart.clicked.connect(self._restart_submit_page)
+        self.btn_submit_restart.setToolTip("使用实际端口重启提交页，使口令设置立即生效")
+        current_row.addWidget(self.btn_submit_restart)
+        lay.addLayout(current_row)
+        return card
+
+    def _submit_port_value(self) -> int:
+        try:
+            return int(self.config.get("lan.submit_port", 8766) or 8766)
+        except (TypeError, ValueError):
+            return 8766
+
+    def _lan_port_value(self) -> int:
+        try:
+            return int(self.config.get("lan.port", 8765) or 8765)
+        except (TypeError, ValueError):
+            return 8765
+
+    def _refresh_submit_ui(self) -> None:
+        if not hasattr(self, "lbl_submit_current"):
+            return
+        configured = self._submit_port_value()
+        lan_port = self._lan_port_value()
+        if submit_server.running:
+            actual = submit_server.port
+            if actual == configured:
+                suffix = "与配置一致"
+            else:
+                suffix = f"未一致；重启提交页后按配置 {configured} 启动"
+            self.lbl_submit_current.setText(
+                f"配置端口：{configured} / 提交页实际运行端口：{actual}"
+                f"（{suffix}）；批改端口：{lan_port}"
+            )
+        else:
+            self.lbl_submit_current.setText(
+                f"配置端口：{configured} / 提交页实际运行端口：未运行"
+                f"（批改端口 {lan_port}），下次启动生效"
+            )
+        if hasattr(self, "lbl_submit_gate_hint"):
+            desired_gate = bool(self.config.get("lan.submit_gate", True))
+            if submit_server.running:
+                actual_gate = bool(submit_server.gate_enabled)
+                if desired_gate != actual_gate:
+                    self.lbl_submit_gate_hint.setText(
+                        "口令设置已修改，重启提交页后生效；可直接点右侧「重启提交页」。"
+                    )
+                else:
+                    self.lbl_submit_gate_hint.setText(
+                        "口令开关立即生效：提交页运行中会自动重启，端口与地址不变。"
+                    )
+            else:
+                self.lbl_submit_gate_hint.setText(
+                    "口令设置已保存；提交页未运行，下次开启局域网工作区时生效。"
+                )
+        if hasattr(self, "btn_submit_restart"):
+            self.btn_submit_restart.setEnabled(bool(submit_server.running))
+
+    @staticmethod
+    def _port_available(port: int) -> bool:
+        """一次 bind 探测，探测完立即释放；用于保存前提示占用。"""
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.bind(("0.0.0.0", int(port)))
+            return True
+        except OSError:
+            return False
+        finally:
+            probe.close()
+
+    def _save_submit_port(self) -> bool:
+        if self._syncing or not hasattr(self, "sp_submit_port"):
+            return True
+        value = int(self.sp_submit_port.value())
+        old = self._submit_port_value()
+        own_running_port = submit_server.port if submit_server.running else -1
+        occupied = False
+        if (
+            1024 <= value <= 65535
+            and value != self._lan_port_value()
+            and value != own_running_port
+        ):
+            occupied = not self._port_available(value)
+        ok, message = validate_submit_port(
+            value, self._lan_port_value(), occupied=occupied
+        )
+        if not ok:
+            QMessageBox.warning(self, "端口不可用", message)
+            self._reset_submit_port(old)
+            return False
+        if value != old:
+            self.config.set("lan.submit_port", value)
+            self._save_timer.start(300)
+        if submit_server.running and value != own_running_port:
+            QMessageBox.information(
+                self,
+                "提交页正在运行",
+                "提交页正在运行，重启提交页后新端口生效。",
+            )
+        self._refresh_submit_ui()
+        return True
+
+    def _reset_submit_port(self, value: int) -> None:
+        self._syncing = True
+        try:
+            self.sp_submit_port.setValue(int(value))
+        finally:
+            self._syncing = False
+        self._refresh_submit_ui()
+
     # ------------------------------------------------------------- 局域网
     def refresh_lan_state(self) -> None:
         self._refresh_lan_ui()
+        self._refresh_submit_ui()
 
     def _refresh_lan_ui(self) -> None:
         gate_on = bool(self.config.get("lan.gate", True))
@@ -430,13 +647,141 @@ class SettingsPage(QWidget):
         self.config.set("lan.share_key", bool(checked))
         self._save_timer.start(300)
 
+    def _on_submit_gate(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        checked = bool(checked)
+        old_value = bool(self.config.get("lan.submit_gate", True))
+        if checked == old_value:
+            return
+        self.config.set("lan.submit_gate", checked)
+        self._restart_submit_for_gate(old_value)
+        self._save_timer.start(300)
+        self._refresh_submit_ui()
+
+    def _restart_submit_page(self) -> None:
+        if not submit_server.running:
+            self._refresh_submit_ui()
+            return
+        workspace = submit_server.workspace
+        port = submit_server.port
+        if workspace is None or port <= 0:
+            self._refresh_submit_ui()
+            return
+        try:
+            submit_server.start(self.config, workspace, port=port)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(
+                self,
+                "提交页重启失败",
+                f"未能在原端口 {port} 重启提交页：{exc}",
+            )
+        self._refresh_submit_ui()
+
+    def _restart_submit_for_gate(self, old_value: bool) -> None:
+        """提交页运行中改口令时同端口重启；失败回滚开关并尽量恢复旧服务。"""
+        if not submit_server.running:
+            return
+        workspace = submit_server.workspace
+        port = submit_server.port
+        if workspace is None or port <= 0:
+            self._rollback_submit_gate(old_value)
+            QMessageBox.warning(
+                self,
+                "口令未生效",
+                "提交页运行状态异常，未修改口令；请重启提交页后再试。",
+            )
+            return
+        try:
+            submit_server.start(self.config, workspace, port=port)
+            return
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+        self._rollback_submit_gate(old_value)
+        restored = False
+        try:
+            submit_server.start(self.config, workspace, port=port)
+            restored = True
+        except (OSError, ValueError):
+            submit_server.stop()
+        self._refresh_submit_ui()
+        if restored:
+            QMessageBox.warning(
+                self,
+                "口令未生效",
+                f"提交页重启失败：{error}\n开关已恢复为原设置，提交页仍在运行。",
+            )
+        else:
+            QMessageBox.warning(
+                self,
+                "提交页已停止",
+                f"提交页重启失败：{error}\n开关已恢复，但提交页未能重新启动。",
+            )
+
+    def _rollback_submit_gate(self, old_value: bool) -> None:
+        self._syncing = True
+        try:
+            self.chk_submit_gate.setChecked(old_value)
+        finally:
+            self._syncing = False
+        self.config.set("lan.submit_gate", old_value)
+
     def _on_lan_gate(self, checked: bool) -> None:
         if self._syncing:
             return
-        self.config.set("lan.gate", bool(checked))
+        checked = bool(checked)
+        old_value = bool(self.config.get("lan.gate", True))
+        if checked == old_value:
+            return
+        self.config.set("lan.gate", checked)
+        self._restart_batch_for_gate(old_value)
         self._save_timer.start(300)
-        self._restart_lan()
         self._refresh_lan_ui()
+
+    def _restart_batch_for_gate(self, old_value: bool) -> None:
+        """局域网批改运行中改口令时同端口重启；失败回滚并恢复旧服务。"""
+        if not lan_server.running:
+            return
+        port = lan_server.port
+        try:
+            lan_server.stop()
+            lan_server.start(self.config, port)
+            return
+        except OSError as exc:
+            error = str(exc)
+        self._syncing = True
+        try:
+            self.chk_lan_gate.setChecked(old_value)
+        finally:
+            self._syncing = False
+        self.config.set("lan.gate", old_value)
+        restored = False
+        try:
+            lan_server.stop()
+            lan_server.start(self.config, port)
+            restored = True
+        except OSError:
+            lan_server.stop()
+        if not restored:
+            self._syncing = True
+            try:
+                self.chk_lan.setChecked(False)
+            finally:
+                self._syncing = False
+            self.config.set("lan.enabled", False)
+        self._refresh_lan_ui()
+        if restored:
+            QMessageBox.warning(
+                self,
+                "口令未生效",
+                f"局域网批改重启失败：{error}\n开关已恢复为原设置，服务仍在运行。",
+            )
+        else:
+            QMessageBox.warning(
+                self,
+                "局域网批改已停止",
+                f"局域网批改重启失败：{error}\n开关已恢复，但服务未能重新启动。",
+            )
 
     def _on_gate_mode(self) -> None:
         if self._syncing:
@@ -574,7 +919,7 @@ class SettingsPage(QWidget):
         header.addWidget(self._section("主题设置"))
         header.addStretch(1)
         self.btn_reset_theme = QPushButton("恢复默认主题")
-        self.btn_reset_theme.setObjectName("Chip")
+        self.btn_reset_theme.setObjectName("Ghost")
         self.btn_reset_theme.clicked.connect(self._reset_theme)
         header.addWidget(self.btn_reset_theme)
         lay.addLayout(header)
@@ -660,7 +1005,6 @@ class SettingsPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(12)
         label = self._field(title)
-        label.setMinimumWidth(56)
         row.addWidget(label)
 
         swatch = QPushButton()
@@ -738,6 +1082,10 @@ class SettingsPage(QWidget):
 
             self.sp_lan_port.setValue(int(self.config.get("lan.port", 8765) or 8765))
             self.chk_lan_share.setChecked(bool(self.config.get("lan.share_key", True)))
+            self.sp_submit_port.setValue(self._submit_port_value())
+            self.chk_submit_gate.setChecked(
+                bool(self.config.get("lan.submit_gate", True))
+            )
             self.chk_lan_gate.setChecked(bool(self.config.get("lan.gate", True)))
             gate_mode = str(self.config.get("lan.gate_mode", "dynamic") or "dynamic")
             index = self.cmb_gate_mode.findData(gate_mode)
@@ -753,6 +1101,7 @@ class SettingsPage(QWidget):
         self._refresh_bg_image()
         self._update_endpoint_hint()
         self._refresh_lan_ui()
+        self._refresh_submit_ui()
 
     def _refresh_swatches(self) -> None:
         mode = str(self.config.get("theme.mode", "system") or "system")
@@ -977,6 +1326,12 @@ class SettingsPage(QWidget):
 
     # --------------------------------------------------------------- saving
     def _save_now(self) -> None:
+        # 点「保存设置」时 spinbox 不一定触发 editingFinished（焦点未转移/键盘输入未提交），
+        # 这里显式走一遍端口保存；非法/冲突会提示并恢复旧值，且不再显示“已保存”。
+        if not self._save_submit_port():
+            self.btn_save.setText("端口未保存，请先修正")
+            QTimer.singleShot(1800, lambda: self.btn_save.setText("保存设置"))
+            return
         self._on_api_changed()
         self.config.save()
         self.btn_save.setText("已保存")

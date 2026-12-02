@@ -36,6 +36,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QCheckBox,
     QFrame,
     QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
@@ -461,6 +462,105 @@ class GlassSwitch(QWidget):
         knob_grad.setColorAt(1.0, QColor(palette["knob"]).darker(108))
         painter.setBrush(knob_grad)
         painter.drawEllipse(knob)
+
+
+class ToggleSwitch(QCheckBox):
+    """自绘滑动开关：QCheckBox 的选中语义 + 玻璃轨道/滑块动画。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setText("")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(40, 22)
+        self._mode = "light"
+        self._progress = 1.0 if self.isChecked() else 0.0
+        self._anim = QPropertyAnimation(self, b"progress", self)
+        self._anim.setDuration(180)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.toggled.connect(self._animate_toggle)
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = "dark" if mode == "dark" else "light"
+        self.update()
+
+    def setChecked(self, checked: bool) -> None:
+        checked = bool(checked)
+        if checked == self.isChecked():
+            return
+        if self.signalsBlocked():
+            super().setChecked(checked)
+            self._progress = 1.0 if checked else 0.0
+            self.update()
+            return
+        super().setChecked(checked)
+
+    def _animate_toggle(self, checked: bool) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._progress)
+        self._anim.setEndValue(1.0 if checked else 0.0)
+        self._anim.start()
+
+    def _get_progress(self) -> float:
+        return self._progress
+
+    def _set_progress(self, value: float) -> None:
+        self._progress = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    progress = Property(float, _get_progress, _set_progress)
+
+    def hitButton(self, pos) -> bool:
+        return self.rect().contains(pos)
+
+    def sizeHint(self):
+        return QSize(40, 22)
+
+    def paintEvent(self, event) -> None:
+        palette = GLASS_DARK if self._mode == "dark" else GLASS_LIGHT
+        accent = QColor("#7aaaff" if self._mode == "dark" else "#4176e6")
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if not self.isEnabled():
+            painter.setOpacity(0.42)
+
+        track = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+        off = QColor(palette["track_off"])
+        blend = QColor(
+            round(off.red() + (accent.red() - off.red()) * self._progress),
+            round(off.green() + (accent.green() - off.green()) * self._progress),
+            round(off.blue() + (accent.blue() - off.blue()) * self._progress),
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(blend)
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+
+        rim = QLinearGradient(track.topLeft(), track.bottomLeft())
+        rim.setColorAt(0.0, QColor(255, 255, 255, 90))
+        rim.setColorAt(0.5, QColor(255, 255, 255, 0))
+        painter.setBrush(rim)
+        painter.drawRoundedRect(
+            track.adjusted(0.5, 0.5, -0.5, -0.5),
+            track.height() / 2,
+            track.height() / 2,
+        )
+
+        knob_d = track.height() - 4.0
+        left = track.left() + 2.0 + self._progress * (track.width() - knob_d - 4.0)
+        knob = QRectF(left, track.top() + 2.0, knob_d, knob_d)
+        painter.setBrush(QColor(0, 0, 0, 25))
+        painter.drawEllipse(knob.adjusted(-0.5, 0.8, 0.5, 1.2))
+        painter.setBrush(QColor(palette["knob"]))
+        painter.drawEllipse(knob)
+
+        if self.hasFocus() and self.isEnabled():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(255, 255, 255, 225), 1.8))
+            focus_rect = track.adjusted(0.9, 0.9, -0.9, -0.9)
+            painter.drawRoundedRect(
+                focus_rect,
+                focus_rect.height() / 2,
+                focus_rect.height() / 2,
+            )
 
 
 class ShimmerBar(QWidget):

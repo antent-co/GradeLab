@@ -55,6 +55,8 @@ DEFAULTS: dict[str, Any] = {
         "gate_mode": "dynamic",  # dynamic（定时轮换）| static（固定口令）
         "gate_code": "",
         "gate_interval": 60,  # 动态口令轮换秒数，10~9999
+        "submit_port": 8766,  # 局域网工作区提交页端口
+        "submit_gate": True,  # 提交页是否要求口令
     },
 }
 

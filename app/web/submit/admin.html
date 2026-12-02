@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>GradeLab · 提交管理</title>
+<link rel="stylesheet" href="/assets/submit.css">
+<link rel="stylesheet" href="/assets/admin.css">
+</head>
+<body>
+<div class="page admin-page">
+  <header class="head">
+    <div class="admin-top">
+      <span class="brand">GradeLab</span>
+      <span class="tag">提交管理 · 仅本机</span>
+    </div>
+    <h1>提交管理</h1>
+    <p class="sub">数据来自当前工作区 <code id="workspaceName">—</code>；仅教师本机可访问。</p>
+  </header>
+
+  <div id="adminError" class="error-box hidden" role="alert"></div>
+
+  <div class="admin-metrics">
+    <div class="metric"><span>总人数</span><b id="sumPeople">—</b></div>
+    <div class="metric"><span>总提交</span><b id="sumSubmissions">—</b></div>
+    <div class="metric"><span>覆盖次数</span><b id="sumReplaced">—</b></div>
+    <div class="metric"><span>总大小</span><b id="sumSize">—</b></div>
+    <div class="metric"><span>未提交人数</span><b id="sumUnsubmitted">—</b></div>
+    <div class="metric"><span>今日提交</span><b id="sumToday">—</b></div>
+  </div>
+
+  <div class="admin-panels">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>近 7 天提交趋势</h2>
+        <span class="muted" id="trendMeta"></span>
+      </div>
+      <div id="trend" class="trend"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>班级分布</h2>
+        <span class="muted" id="classMeta"></span>
+      </div>
+      <div id="classes" class="class-list"></div>
+    </section>
+  </div>
+
+  <details class="panel unsub-panel" id="unsubPanel">
+    <summary>
+      <span class="unsub-title">未交名单</span>
+      <span class="muted" id="unsubMeta"></span>
+    </summary>
+    <div id="unsubmitted" class="unsub-list"></div>
+  </details>
+
+  <div class="toolbar">
+    <input id="search" type="text" placeholder="按姓名 / 学号 / 班级搜索" autocomplete="off">
+    <select id="rangeFilter" class="select" aria-label="时间范围">
+      <option value="all">全部时间</option>
+      <option value="today">今天</option>
+      <option value="7d">近 7 天</option>
+    </select>
+    <select id="sortBy" class="select" aria-label="排序方式">
+      <option value="time">按提交时间</option>
+      <option value="files">按文件数</option>
+      <option value="size">按大小</option>
+    </select>
+    <button id="refreshBtn" class="ghost-btn" type="button">刷新</button>
+    <a id="exportBtn" class="primary admin-export" href="/api/admin/export.xlsx">导出 Excel</a>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="col-toggle"><span class="sr-only">展开文件</span></th>
+          <th>序号</th><th>姓名</th><th>学号</th><th>班级</th><th>专业</th>
+          <th>提交时间</th><th>文件数</th><th>总大小</th><th>来源 IP</th>
+          <th>是否覆盖过</th><th>最后更新</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p class="table-foot" id="tableFoot"></p>
+  <p class="foot">只读管理页；删除、恢复、批量操作暂未开放。此页仅本机可用，学生端看不到。</p>
+</div>
+<script src="/assets/admin.js"></script>
+</body>
+</html>
