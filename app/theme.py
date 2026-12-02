@@ -42,6 +42,9 @@ PALETTES: dict[str, dict[str, str]] = {
         "primary_hover": "#43454a",
         "primary_soft": "#ebeeF2",
         "primary_text": "#ffffff",
+        "ghost_bg": "#f1f3f5",
+        "ghost_bg_hover": "#e8eaef",
+        "ghost_bg_press": "#dde0e6",
         "accent": "#4176e6",
         "accent_hover": "#3564cc",
         "accent_soft": "rgba(65, 118, 230, 0.10)",
@@ -75,6 +78,9 @@ PALETTES: dict[str, dict[str, str]] = {
         "primary_hover": "#e5e7eb",
         "primary_soft": "#353537",
         "primary_text": "#0f1115",
+        "ghost_bg": "rgba(255, 255, 255, 0.08)",
+        "ghost_bg_hover": "rgba(255, 255, 255, 0.12)",
+        "ghost_bg_press": "rgba(255, 255, 255, 0.16)",
         "accent": "#7aaaff",
         "accent_hover": "#93b9ff",
         "accent_soft": "rgba(122, 170, 255, 0.14)",
@@ -117,6 +123,7 @@ QLabel#PageSub { font-size: ${fs_sm}px; color: $text_muted; }
 QLabel#HeroTitle { font-size: ${fs_xxl}px; font-weight: 600; }
 QLabel#HeroSub { font-size: ${fs}px; color: $text_muted; }
 QLabel#SectionTitle { font-size: ${fs_lg}px; font-weight: 600; }
+QLabel#GroupTitle { font-size: ${fs}px; font-weight: 600; color: $text; }
 QLabel#ItemTitle { font-size: ${fs_lg}px; font-weight: 600; }
 QLabel#FieldLabel { font-size: ${fs_sm}px; color: $text_muted; }
 QLabel#Muted { font-size: ${fs_sm}px; color: $text_muted; }
@@ -204,14 +211,16 @@ QPushButton#MiniGhost {
     max-width: 34px;
     min-height: 34px;
     max-height: 34px;
-    border: 1px solid $border;
+    border: none;
     border-radius: ${rs}px;
-    background: transparent;
+    background: $ghost_bg;
     color: $text_muted;
     font-size: ${fs}px;
 }
-QPushButton#MiniGhost:hover { background: $hover; color: $text; }
-QPushButton#MiniGhost:disabled { color: $text_caption; }
+QPushButton#MiniGhost:hover { background: $ghost_bg_hover; color: $text; }
+QPushButton#MiniGhost:pressed { background: $ghost_bg_press; }
+QPushButton#MiniGhost:focus { background: $ghost_bg_hover; }
+QPushButton#MiniGhost:disabled { background: $ghost_bg; color: $text_caption; }
 
 QPushButton#NavButton {
     text-align: left;
@@ -244,15 +253,17 @@ QPushButton#Primary:hover { background: $primary_hover; }
 QPushButton#Primary:disabled { background: $chip; color: $text_caption; }
 
 QPushButton#Ghost {
-    background: transparent;
+    background: $ghost_bg;
     color: $text;
-    border: 1px solid $border;
+    border: none;
     border-radius: ${r}px;
-    padding: 0 14px;
+    padding: 0 16px;
     min-height: 34px;
 }
-QPushButton#Ghost:hover { background: $hover; }
-QPushButton#Ghost:disabled { color: $text_caption; }
+QPushButton#Ghost:hover { background: $ghost_bg_hover; }
+QPushButton#Ghost:pressed { background: $ghost_bg_press; }
+QPushButton#Ghost:focus { background: $ghost_bg_hover; }
+QPushButton#Ghost:disabled { background: $ghost_bg; color: $text_caption; }
 
 QPushButton#Chip {
     background: $chip_glass;
@@ -725,3 +736,4 @@ def apply(app: QApplication, config) -> None:
     font = QFont(FONT_FAMILY)
     font.setPixelSize(max(10, int(round(font_size * scale))))
     app.setFont(font)
+

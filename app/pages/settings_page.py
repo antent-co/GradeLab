@@ -102,14 +102,24 @@ class SettingsPage(QWidget):
             switch.set_mode(mode)
 
     # ------------------------------------------------------------------ UI
+    FIELD_LABEL_WIDTH = 76
+
     def _section(self, text: str) -> QLabel:
         label = QLabel(text)
         label.setObjectName("SectionTitle")
         return label
 
-    def _field(self, text: str) -> QLabel:
+    def _group_title(self, text: str) -> QLabel:
+        """卡片内的分组标题：比卡片标题低一级。"""
+        label = QLabel(text)
+        label.setObjectName("GroupTitle")
+        return label
+
+    def _field(self, text: str, width: int | None = None) -> QLabel:
         label = QLabel(text)
         label.setObjectName("FieldLabel")
+        if width:
+            label.setFixedWidth(width)
         return label
 
     def _switch_row(self, text: str, switch: ToggleSwitch) -> QWidget:
@@ -131,21 +141,57 @@ class SettingsPage(QWidget):
         card = QFrame()
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(18, 16, 18, 16)
-        lay.setSpacing(10)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
         return card, lay
 
-    def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(28, 22, 28, 18)
-        root.setSpacing(14)
+    def _card_head(
+        self,
+        title: str,
+        hint: str | None = None,
+        badge: QLabel | None = None,
+        action: QWidget | None = None,
+    ) -> QWidget:
+        """卡片标题行：标题 + 可选徽章 + 右侧动作，下面接说明文字（4px 层级）。"""
+        wrap = QWidget()
+        col = QVBoxLayout(wrap)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self._section(title))
+        if badge is not None:
+            row.addWidget(badge)
+        row.addStretch(1)
+        if action is not None:
+            row.addWidget(action, 0, Qt.AlignmentFlag.AlignVCenter)
+        col.addLayout(row)
+        if hint:
+            label = QLabel(hint)
+            label.setObjectName("Muted")
+            label.setWordWrap(True)
+            col.addWidget(label)
+        return wrap
 
+    def _page_head(self) -> QWidget:
+        wrap = QWidget()
+        col = QVBoxLayout(wrap)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(3)
         title = QLabel("设置")
         title.setObjectName("PageTitle")
         subtitle = QLabel("配置模型接口与界面外观")
         subtitle.setObjectName("PageSub")
-        root.addWidget(title)
-        root.addWidget(subtitle)
+        col.addWidget(title)
+        col.addWidget(subtitle)
+        return wrap
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 20, 28, 16)
+        root.setSpacing(16)
+
+        root.addWidget(self._page_head())
 
         scroll = QScrollArea()
         scroll.setObjectName("SettingsScroll")
@@ -155,7 +201,7 @@ class SettingsPage(QWidget):
         body = QWidget()
         content = QVBoxLayout(body)
         content.setContentsMargins(0, 0, 6, 0)
-        content.setSpacing(14)
+        content.setSpacing(16)
         content.addWidget(self._build_api_card())
         content.addWidget(self._build_lan_card())
         content.addWidget(self._build_submit_card())
@@ -165,15 +211,16 @@ class SettingsPage(QWidget):
 
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
-        root.addLayout(self._build_bottom_bar())
+        root.addWidget(self._build_footer())
 
     def _build_api_card(self) -> QFrame:
         card, lay = self._card()
-        lay.addWidget(self._section("API 设置"))
-
-        hint = QLabel("默认使用 DeepSeek 官方接口，也可接入任意 OpenAI 兼容接口。")
-        hint.setObjectName("Muted")
-        lay.addWidget(hint)
+        lay.addWidget(
+            self._card_head(
+                "API 设置",
+                "默认使用 DeepSeek 官方接口，也可接入任意 OpenAI 兼容接口。",
+            )
+        )
 
         self.rb_deepseek = QRadioButton("使用 DeepSeek 默认 API")
         self.rb_custom = QRadioButton("使用自定义 API（OpenAI 兼容）")
@@ -189,9 +236,9 @@ class SettingsPage(QWidget):
 
         self.deepseek_box = QWidget()
         grid = QGridLayout(self.deepseek_box)
-        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setContentsMargins(0, 2, 0, 0)
         grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(10)
         grid.setColumnStretch(1, 1)
 
         self.ed_ds_key = QLineEdit()
@@ -200,23 +247,24 @@ class SettingsPage(QWidget):
         self.ed_ds_base = QLineEdit()
         self.ed_ds_model = QLineEdit()
 
-        grid.addWidget(self._field("API Key"), 0, 0)
+        grid.addWidget(self._field("API Key", self.FIELD_LABEL_WIDTH), 0, 0)
         grid.addWidget(self.ed_ds_key, 0, 1)
-        grid.addWidget(self._field("接口地址"), 1, 0)
+        grid.addWidget(self._field("接口地址", self.FIELD_LABEL_WIDTH), 1, 0)
         grid.addWidget(self.ed_ds_base, 1, 1)
-        grid.addWidget(self._field("模型名称"), 2, 0)
+        grid.addWidget(self._field("模型名称", self.FIELD_LABEL_WIDTH), 2, 0)
         grid.addWidget(self.ed_ds_model, 2, 1)
 
         model_hint = QLabel("deepseek-flash（快、便宜，默认）　deepseek-v4-pro（更强，成本更高）")
         model_hint.setObjectName("Muted")
+        model_hint.setWordWrap(True)
         grid.addWidget(model_hint, 3, 1)
         lay.addWidget(self.deepseek_box)
 
         self.custom_box = QWidget()
         grid2 = QGridLayout(self.custom_box)
-        grid2.setContentsMargins(0, 4, 0, 0)
+        grid2.setContentsMargins(0, 2, 0, 0)
         grid2.setHorizontalSpacing(12)
-        grid2.setVerticalSpacing(8)
+        grid2.setVerticalSpacing(10)
         grid2.setColumnStretch(1, 1)
 
         self.ed_cu_base = QLineEdit()
@@ -227,11 +275,11 @@ class SettingsPage(QWidget):
         self.ed_cu_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.ed_cu_key.setPlaceholderText("sk-...")
 
-        grid2.addWidget(self._field("接口地址"), 0, 0)
+        grid2.addWidget(self._field("接口地址", self.FIELD_LABEL_WIDTH), 0, 0)
         grid2.addWidget(self.ed_cu_base, 0, 1)
-        grid2.addWidget(self._field("模型名称"), 1, 0)
+        grid2.addWidget(self._field("模型名称", self.FIELD_LABEL_WIDTH), 1, 0)
         grid2.addWidget(self.ed_cu_model, 1, 1)
-        grid2.addWidget(self._field("API Key"), 2, 0)
+        grid2.addWidget(self._field("API Key", self.FIELD_LABEL_WIDTH), 2, 0)
         grid2.addWidget(self.ed_cu_key, 2, 1)
         lay.addWidget(self.custom_box)
 
@@ -241,7 +289,7 @@ class SettingsPage(QWidget):
         lay.addWidget(self.lbl_endpoint)
 
         test_row = QHBoxLayout()
-        test_row.setSpacing(12)
+        test_row.setSpacing(10)
         self.btn_contract = QPushButton("查看 API 契约")
         self.btn_contract.setObjectName("Ghost")
         self.btn_contract.clicked.connect(self._show_contract)
@@ -271,27 +319,21 @@ class SettingsPage(QWidget):
     def _build_lan_card(self) -> QFrame:
         card, lay = self._card()
 
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        header.addWidget(self._section("局域网批改"))
         badge = QLabel("Beta")
         badge.setObjectName("Caption")
         badge.setStyleSheet(
             "color: #a96411; background: rgba(201, 122, 22, 0.14);"
             " border-radius: 7px; padding: 1px 7px; font-weight: 600;"
         )
-        header.addWidget(badge)
-        header.addStretch(1)
-        lay.addLayout(header)
-
-        hint = QLabel(
-            "以本机为主机，把批改网页发布到局域网。可设置访问口令，"
-            "访客通过口令后才能注册 / 登录；账号之间的批改数据互不相通。"
-            "这是 Beta 功能，请只在可信网络内开启。"
+        lay.addWidget(
+            self._card_head(
+                "局域网批改",
+                "以本机为主机，把批改网页发布到局域网。可设置访问口令，"
+                "访客通过口令后才能注册 / 登录；账号之间的批改数据互不相通。"
+                "这是 Beta 功能，请只在可信网络内开启。",
+                badge=badge,
+            )
         )
-        hint.setObjectName("Muted")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
 
         self.chk_lan = ToggleSwitch()
         self.chk_lan.toggled.connect(self._on_lan_toggle)
@@ -299,7 +341,7 @@ class SettingsPage(QWidget):
 
         port_row = QHBoxLayout()
         port_row.setSpacing(10)
-        port_row.addWidget(self._field("端口"))
+        port_row.addWidget(self._field("端口", self.FIELD_LABEL_WIDTH))
         self.sp_lan_port = QSpinBox()
         self.sp_lan_port.setRange(1024, 65535)
         self.sp_lan_port.setValue(8765)
@@ -322,7 +364,7 @@ class SettingsPage(QWidget):
 
         gate_row = QHBoxLayout()
         gate_row.setSpacing(10)
-        gate_row.addWidget(self._field("口令方式"))
+        gate_row.addWidget(self._field("口令方式", self.FIELD_LABEL_WIDTH))
         self.cmb_gate_mode = QComboBox()
         self.cmb_gate_mode.addItem("动态（按间隔自动变化）", "dynamic")
         self.cmb_gate_mode.addItem("静态（自己固定设置）", "static")
@@ -334,7 +376,7 @@ class SettingsPage(QWidget):
 
         interval_row = QHBoxLayout()
         interval_row.setSpacing(10)
-        interval_row.addWidget(self._field("口令轮换"))
+        interval_row.addWidget(self._field("口令轮换", self.FIELD_LABEL_WIDTH))
         self.sp_gate_interval = QSpinBox()
         self.sp_gate_interval.setRange(10, 9999)
         self.sp_gate_interval.setValue(60)
@@ -348,11 +390,20 @@ class SettingsPage(QWidget):
         interval_row.addStretch(1)
         lay.addLayout(interval_row)
 
+        # 静态口令整行随开关显隐，单独包一层，保证隐藏时不留空行
+        self.row_gate_code = QWidget()
+        code_row = QHBoxLayout(self.row_gate_code)
+        code_row.setContentsMargins(0, 0, 0, 0)
+        code_row.setSpacing(10)
+        code_row.addWidget(self._field("静态口令", self.FIELD_LABEL_WIDTH))
         self.ed_gate_code = QLineEdit()
         self.ed_gate_code.setMaxLength(32)
-        self.ed_gate_code.setPlaceholderText("静态口令，例如 gradelab2026")
+        self.ed_gate_code.setFixedWidth(220)
+        self.ed_gate_code.setPlaceholderText("例如 gradelab2026")
         self.ed_gate_code.editingFinished.connect(self._on_gate_code)
-        lay.addWidget(self.ed_gate_code)
+        code_row.addWidget(self.ed_gate_code)
+        code_row.addStretch(1)
+        lay.addWidget(self.row_gate_code)
 
         self.lbl_gate_current = QLabel("")
         self.lbl_gate_current.setObjectName("Muted")
@@ -373,7 +424,7 @@ class SettingsPage(QWidget):
 
         addr_row = QHBoxLayout()
         addr_row.setSpacing(10)
-        addr_row.addWidget(self._field("访问地址"))
+        addr_row.addWidget(self._field("访问地址", self.FIELD_LABEL_WIDTH))
         self.lbl_lan_addr = QLabel("未启用")
         self.lbl_lan_addr.setObjectName("Muted")
         self.lbl_lan_addr.setWordWrap(True)
@@ -396,19 +447,17 @@ class SettingsPage(QWidget):
 
     def _build_submit_card(self) -> QFrame:
         card, lay = self._card()
-        lay.addWidget(self._section("局域网提交"))
-
-        hint = QLabel(
-            "独立于「局域网批改」的学生提交页：在主页工作区选择「局域网工作区」时启动。"
-            "两个服务端口不能相同；地址形如 http://本机IP:端口/?t=口令。"
+        lay.addWidget(
+            self._card_head(
+                "局域网提交",
+                "独立于「局域网批改」的学生提交页：在主页工作区选择「局域网工作区」时启动。"
+                "两个服务端口不能相同；地址形如 http://本机IP:端口/?t=口令。",
+            )
         )
-        hint.setObjectName("Muted")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
 
         port_row = QHBoxLayout()
         port_row.setSpacing(10)
-        port_row.addWidget(self._field("提交页端口"))
+        port_row.addWidget(self._field("提交页端口", self.FIELD_LABEL_WIDTH))
         self.sp_submit_port = QSpinBox()
         self.sp_submit_port.setRange(1024, 65535)
         self.sp_submit_port.setFixedWidth(110)
@@ -423,8 +472,8 @@ class SettingsPage(QWidget):
         port_row.addWidget(self.sp_submit_port)
         port_caption = QLabel("默认 8766，范围 1024–65535；不能与局域网批改端口相同")
         port_caption.setObjectName("Caption")
-        port_row.addWidget(port_caption)
-        port_row.addStretch(1)
+        port_caption.setWordWrap(True)
+        port_row.addWidget(port_caption, 1)
         lay.addLayout(port_row)
 
         self.chk_submit_gate = ToggleSwitch()
@@ -444,13 +493,13 @@ class SettingsPage(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         current_row = QHBoxLayout()
-        current_row.setSpacing(8)
+        current_row.setSpacing(10)
         current_row.addWidget(self.lbl_submit_current, 1)
         self.btn_submit_restart = QPushButton("重启提交页")
         self.btn_submit_restart.setObjectName("Ghost")
         self.btn_submit_restart.clicked.connect(self._restart_submit_page)
         self.btn_submit_restart.setToolTip("使用实际端口重启提交页，使口令设置立即生效")
-        current_row.addWidget(self.btn_submit_restart)
+        current_row.addWidget(self.btn_submit_restart, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(current_row)
         return card
 
@@ -567,7 +616,8 @@ class SettingsPage(QWidget):
         gate_mode = str(self.config.get("lan.gate_mode", "dynamic") or "dynamic")
         self.cmb_gate_mode.setEnabled(gate_on)
         self.sp_gate_interval.setEnabled(gate_on and gate_mode == "dynamic")
-        self.ed_gate_code.setVisible(gate_on and gate_mode == "static")
+        if hasattr(self, "row_gate_code"):
+            self.row_gate_code.setVisible(gate_on and gate_mode == "static")
         if not gate_on:
             self.lbl_gate_current.setText(
                 "访问口令已关闭：局域网内任何人都能直接注册 / 登录。"
@@ -841,32 +891,30 @@ class SettingsPage(QWidget):
 
     def _build_about_card(self) -> QFrame:
         card, lay = self._card()
-
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        header.addWidget(self._section("关于"))
-        header.addStretch(1)
-        lay.addLayout(header)
-
-        hint = QLabel(f"GradeLab V{APP_VERSION}　·　开源仓库与版本检查")
-        hint.setObjectName("Muted")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
+        lay.addWidget(
+            self._card_head(
+                "关于",
+                f"GradeLab V{APP_VERSION}　·　开源仓库与版本检查",
+            )
+        )
 
         row = QHBoxLayout()
         row.setSpacing(10)
         btn_repo = QPushButton("GitHub 仓库")
         btn_repo.setObjectName("Ghost")
+        btn_repo.setFixedHeight(36)
         btn_repo.clicked.connect(lambda: self._open_url(GITHUB_REPO_URL))
         row.addWidget(btn_repo)
 
         btn_release = QPushButton("查看 Release")
         btn_release.setObjectName("Ghost")
+        btn_release.setFixedHeight(36)
         btn_release.clicked.connect(lambda: self._open_url(GITHUB_RELEASES_URL))
         row.addWidget(btn_release)
 
         self.btn_update = QPushButton("检查更新")
         self.btn_update.setObjectName("Primary")
+        self.btn_update.setFixedHeight(36)
         self.btn_update.clicked.connect(self._check_update)
         row.addWidget(self.btn_update)
         row.addStretch(1)
@@ -914,15 +962,10 @@ class SettingsPage(QWidget):
     def _build_theme_card(self) -> QFrame:
         card, lay = self._card()
 
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        header.addWidget(self._section("主题设置"))
-        header.addStretch(1)
         self.btn_reset_theme = QPushButton("恢复默认主题")
         self.btn_reset_theme.setObjectName("Ghost")
         self.btn_reset_theme.clicked.connect(self._reset_theme)
-        header.addWidget(self.btn_reset_theme)
-        lay.addLayout(header)
+        lay.addWidget(self._card_head("主题设置", action=self.btn_reset_theme))
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(24)
@@ -941,11 +984,11 @@ class SettingsPage(QWidget):
         divider.setObjectName("Divider")
         lay.addWidget(divider)
 
-        lay.addWidget(self._section("进阶主题设置"))
+        lay.addWidget(self._group_title("进阶主题设置"))
 
         font_row = QHBoxLayout()
         font_row.setSpacing(12)
-        font_row.addWidget(self._field("字体大小"))
+        font_row.addWidget(self._field("字体大小", self.FIELD_LABEL_WIDTH))
         self.sl_font = QSlider(Qt.Orientation.Horizontal)
         self.sl_font.setRange(12, 22)
         self.sl_font.setSingleStep(1)
@@ -954,12 +997,15 @@ class SettingsPage(QWidget):
         self.lbl_font = QLabel("14 px")
         self.lbl_font.setObjectName("Muted")
         self.lbl_font.setFixedWidth(56)
+        self.lbl_font.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         font_row.addWidget(self.lbl_font)
         lay.addLayout(font_row)
 
         scale_row = QHBoxLayout()
         scale_row.setSpacing(12)
-        scale_row.addWidget(self._field("显示大小"))
+        scale_row.addWidget(self._field("显示大小", self.FIELD_LABEL_WIDTH))
         self.sl_scale = QSlider(Qt.Orientation.Horizontal)
         self.sl_scale.setRange(80, 150)
         self.sl_scale.setSingleStep(5)
@@ -968,12 +1014,15 @@ class SettingsPage(QWidget):
         self.lbl_scale = QLabel("100%")
         self.lbl_scale.setObjectName("Muted")
         self.lbl_scale.setFixedWidth(56)
+        self.lbl_scale.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         scale_row.addWidget(self.lbl_scale)
         lay.addLayout(scale_row)
 
         image_row = QHBoxLayout()
-        image_row.setSpacing(12)
-        image_row.addWidget(self._field("背景图片"))
+        image_row.setSpacing(10)
+        image_row.addWidget(self._field("背景图片", self.FIELD_LABEL_WIDTH))
         self.btn_bg_image = QPushButton("选择图片")
         self.btn_bg_image.setObjectName("Ghost")
         self.btn_bg_image.clicked.connect(self._choose_bg_image)
@@ -1004,7 +1053,7 @@ class SettingsPage(QWidget):
     def _build_color_row(self, title: str, key: str):
         row = QHBoxLayout()
         row.setSpacing(12)
-        label = self._field(title)
+        label = self._field(title, self.FIELD_LABEL_WIDTH)
         row.addWidget(label)
 
         swatch = QPushButton()
@@ -1025,12 +1074,23 @@ class SettingsPage(QWidget):
 
         return row, swatch, value
 
-    def _build_bottom_bar(self) -> QHBoxLayout:
+    def _build_footer(self) -> QWidget:
+        wrap = QWidget()
+        outer = QVBoxLayout(wrap)
+        # 右侧留出滚动条 + 内容右边距，让分隔线与按钮和卡片右缘对齐
+        outer.setContentsMargins(0, 0, 16, 0)
+        outer.setSpacing(10)
+
+        divider = QFrame()
+        divider.setObjectName("Divider")
+        outer.addWidget(divider)
+
         bar = QHBoxLayout()
-        bar.setSpacing(10)
+        bar.setSpacing(12)
 
         self.btn_reset = QPushButton("恢复全部设置")
         self.btn_reset.setObjectName("Ghost")
+        self.btn_reset.setFixedHeight(36)
         self.btn_reset.clicked.connect(self._reset_all)
         bar.addWidget(self.btn_reset)
 
@@ -1041,9 +1101,12 @@ class SettingsPage(QWidget):
 
         self.btn_save = QPushButton("保存设置")
         self.btn_save.setObjectName("Primary")
+        self.btn_save.setFixedHeight(36)
         self.btn_save.clicked.connect(self._save_now)
         bar.addWidget(self.btn_save)
-        return bar
+
+        outer.addLayout(bar)
+        return wrap
 
     # ------------------------------------------------------------- helpers
     def _sync_from_config(self) -> None:
