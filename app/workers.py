@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QThread, Signal
 
+from .grading_chat import GradingChatError, propose_revision
 from .grading_service import GradingCancelled, GradingError, grade_project
 from .llm_client import LLMError, chat
 from .table_ai import parse_students_with_ai
@@ -203,6 +204,46 @@ class UpdateCheckWorker(QThread):
             self.failed.emit(str(exc))
         except Exception as exc:
             self.failed.emit(f"检查更新失败：{exc}")
+
+
+class GradingChatWorker(QThread):
+    """批改后复核：一轮用户消息，返回文字说明与可选单学生修订建议。"""
+
+    succeeded = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        session,
+        *,
+        student_key: str,
+        user_text: str,
+        attachment_ids: list[str],
+        api: tuple[str, str, str],
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._session = session
+        self._student_key = student_key
+        self._user_text = user_text
+        self._attachment_ids = list(attachment_ids or [])
+        self._api = api
+
+    def run(self) -> None:
+        try:
+            self.succeeded.emit(
+                propose_revision(
+                    self._session,
+                    student_key=self._student_key,
+                    user_text=self._user_text,
+                    attachment_ids=self._attachment_ids,
+                    api=self._api,
+                )
+            )
+        except GradingChatError as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:
+            self.failed.emit(f"复核请求失败：{exc}")
 
 
 class PreviewScanWorker(QThread):

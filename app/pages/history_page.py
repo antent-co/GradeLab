@@ -20,8 +20,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..report_renderer import safe_filename
+from ..grade_publish import publish_status, report_targets as build_report_targets
+from ..grading_chat import session_has_messages
 from ..result_dialog import GradingResultDialog
+from ..risk_badge import RiskBadge
+from ..risk_service import badge_text
 from ..store import ProjectStore
 from ..transitions import StaggerRunner, dismiss_widget
 from ..widgets import HoverLift, drop_hover_effects, show_toast
@@ -37,9 +40,10 @@ SORT_LABELS = {
 class HistoryPage(QWidget):
     open_workspace = Signal(str)
 
-    def __init__(self, store: ProjectStore, parent=None) -> None:
+    def __init__(self, store: ProjectStore, parent=None, current_workspace=None) -> None:
         super().__init__(parent)
         self.store = store
+        self._current_workspace = current_workspace or (lambda: "")
         self.sort_key = "time_desc"
         self._multi = False
         self._selected: set[str] = set()
@@ -229,6 +233,15 @@ class HistoryPage(QWidget):
         title = QLabel(str(record.get("title") or "未命名项目"))
         title.setObjectName("ItemTitle")
         top.addWidget(title, 1)
+        risk = record.get("risk") if isinstance(record.get("risk"), dict) else {}
+        risk_level = str(risk.get("level") or ("suspicious" if record.get("flagged") else "normal"))
+        if risk_level != "normal":
+            badge = RiskBadge(
+                risk_level,
+                badge_text(record),
+            )
+            badge.setToolTip(str(risk.get("summary") or "有需复核记录"))
+            top.addWidget(badge)
         when = QLabel(str(record.get("created_at", "")))
         when.setObjectName("Muted")
         top.addWidget(when)
@@ -241,6 +254,29 @@ class HistoryPage(QWidget):
         meta.setObjectName("Muted")
         meta.setWordWrap(True)
         lay.addWidget(meta)
+        publish = publish_status(
+            workspace,
+            str(record.get("results_path") or ""),
+            int(record.get("revision") or 0),
+        )
+        if publish == "published":
+            publish_text = "已发布"
+            publish_color = "#12805c"
+        elif publish == "updated":
+            publish_text = "有新修订未发布"
+            publish_color = "#a15c00"
+        else:
+            publish_text = "未发布"
+            publish_color = "#8b9096"
+        publish_note = QLabel(publish_text)
+        publish_note.setObjectName("PreviewChip")
+        publish_note.setStyleSheet(f"color: {publish_color};")
+        lay.addWidget(publish_note)
+        if risk_level != "normal":
+            risk_note = QLabel(str(risk.get("summary") or "有记录需人工复核"))
+            risk_note.setObjectName("Muted")
+            risk_note.setWordWrap(True)
+            lay.addWidget(risk_note)
 
         btns = QHBoxLayout()
         btns.setSpacing(8)
@@ -250,6 +286,18 @@ class HistoryPage(QWidget):
         detail.setObjectName("Ghost")
         detail.clicked.connect(lambda _=False, r=record: self._show_result(r))
         btns.addWidget(detail)
+
+        has_chat = session_has_messages(
+            workspace,
+            str(record.get("results_path") or ""),
+            str(record.get("review_session_id") or ""),
+        )
+        chat = QPushButton("继续讨论" if has_chat else "开始讨论")
+        chat.setObjectName("Ghost")
+        chat.clicked.connect(
+            lambda _=False, r=record: self._show_result(r, open_chat=True)
+        )
+        btns.addWidget(chat)
 
         open_ws = QPushButton("打开工作区")
         open_ws.setObjectName("Ghost")
@@ -267,7 +315,7 @@ class HistoryPage(QWidget):
         lay.addLayout(btns)
         return card
 
-    def _show_result(self, record: dict) -> None:
+    def _show_result(self, record: dict, *, open_chat: bool = False) -> None:
         payload = self._load_result(record)
         if payload is None:
             return
@@ -275,11 +323,33 @@ class HistoryPage(QWidget):
             "mode": str(record.get("mode") or "engineering"),
             "template_path": str(record.get("template_path") or ""),
             "h5_template": str(record.get("h5_template") or ""),
+            "rubric_path": str(record.get("rubric_path") or ""),
+            "exam_path": str(record.get("exam_path") or ""),
+            "answer_path": str(record.get("answer_path") or ""),
             "report_background": str(record.get("report_background") or ""),
             "export_defaults": {"sheet": True, "summary": True, "report": True},
+            "current_workspace": str(self._current_workspace() or ""),
         }
-        dialog = GradingResultDialog(payload, context, self)
+
+        def on_updated(updated: dict, revision_path: str) -> None:
+            record["results_path"] = revision_path
+            record["review_session_id"] = str(updated.get("session_id") or "")
+            record["revision"] = int(updated.get("revision") or 0)
+            record["avg"] = updated.get("average", record.get("avg", 0))
+            self.store.update(record)
+
+        context["on_result_updated"] = on_updated
+        context["on_published"] = self.refresh
+        dialog = GradingResultDialog(payload, context, self, open_chat=open_chat)
         dialog.exec()
+        session = getattr(dialog, "chat_session", None)
+        if session is not None and session.file_path().is_file():
+            record["review_session_id"] = session.session_id
+            record["revision"] = int(session.revision or 0)
+            record["results_path"] = str(
+                dialog.result.get("results_path") or record.get("results_path", "")
+            )
+            self.store.update(record)
         exported = dialog.exported or {}
         if exported:
             if exported.get("sheet_path"):
@@ -289,7 +359,7 @@ class HistoryPage(QWidget):
             if "report_count" in exported:
                 record["report_count"] = exported.get("report_count", 0)
             self.store.update(record)
-            self.refresh()
+        self.refresh()
 
     def _load_result(self, record: dict) -> dict | None:
         path = str(record.get("results_path") or "")
@@ -320,22 +390,17 @@ class HistoryPage(QWidget):
 
     def _report_targets(self, payload: dict) -> list[dict]:
         root = Path(str(payload.get("workspace") or ""))
-        targets: list[dict] = []
-        for record in payload.get("results") or []:
-            if not isinstance(record, dict):
-                continue
+        records = [
+            item for item in (payload.get("results") or []) if isinstance(item, dict)
+        ]
+        roots = {}
+        for record in records:
             key = str(record.get("key") or "")
             folder = root / key if key else root
             if not folder.is_dir():
                 folder = root
-            if folder == root:
-                filename = safe_filename(key or record.get("name") or "未命名") + "_成绩报告单.png"
-            else:
-                filename = "成绩报告单.png"
-            targets.append(
-                {"record": record, "folder": str(folder), "filename": filename}
-            )
-        return targets
+            roots[key] = folder
+        return build_report_targets(records, roots, root)
 
     def _card_menu(self, card: QFrame, pos, record: dict) -> None:
         menu = QMenu(self)

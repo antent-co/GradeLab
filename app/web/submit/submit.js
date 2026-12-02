@@ -51,6 +51,24 @@
   var resumeDropBtn = document.getElementById("resumeDropBtn");
   var pausedBox = document.getElementById("pausedBox");
   var resumeUploadBtn = document.getElementById("resumeUploadBtn");
+  var tabSubmit = document.getElementById("tabSubmit");
+  var tabGrades = document.getElementById("tabGrades");
+  var gradePanel = document.getElementById("gradePanel");
+  var gradeEmpty = document.getElementById("gradeEmpty");
+  var gradeError = document.getElementById("gradeError");
+  var gradeContent = document.getElementById("gradeContent");
+  var gradeTitle = document.getElementById("gradeTitle");
+  var gradeTime = document.getElementById("gradeTime");
+  var gradeValue = document.getElementById("gradeValue");
+  var gradeLevel = document.getElementById("gradeLevel");
+  var gradeComment = document.getElementById("gradeComment");
+  var gradeDetails = document.getElementById("gradeDetails");
+  var gradeNoReport = document.getElementById("gradeNoReport");
+  var gradeReportBtn = document.getElementById("gradeReportBtn");
+  var gradeReportImg = document.getElementById("gradeReportImg");
+  var gradeReportActions = document.getElementById("gradeReportActions");
+  var gradeDownload = document.getElementById("gradeDownload");
+  var gradeCloseReport = document.getElementById("gradeCloseReport");
 
   var params = new URLSearchParams(window.location.search);
   var token = (params.get("t") || "").trim();
@@ -759,21 +777,143 @@
     show(success, false);
   }
 
+  function setGradeTab(tab) {
+    var submitted = tab !== "grades";
+    if (tabSubmit) tabSubmit.className = "auth-tab" + (submitted ? " on" : "");
+    if (tabGrades) tabGrades.className = "auth-tab" + (submitted ? "" : " on");
+  }
+
+  function showSubmitTab(reset) {
+    if (!identity) {
+      showIdentity();
+      return;
+    }
+    if (reset) resetSubmitState();
+    setGradeTab("submit");
+    setStep("files");
+    show(tokenBox, false);
+    show(identityView, false);
+    show(submitView, true);
+    show(submitForm, true);
+    show(gradePanel, false);
+    show(success, false);
+    if (reset) checkResume();
+    window.scrollTo(0, 0);
+  }
+
   function showSubmit() {
     if (!identity) {
       showIdentity();
       return;
     }
     resetSubmitState();
-    setStep("files");
     var label = identity.name + "（" + identity.student_id + "）";
     if (who) who.textContent = label;
     setError(pageError, "");
+    showSubmitTab(false);
+    checkResume();
+  }
+
+  function renderGrade(payload) {
+    if (gradeTitle) gradeTitle.textContent = payload.title || "本次批改";
+    if (gradeTime) gradeTime.textContent = payload.published_at || "";
+    if (gradeValue) gradeValue.textContent = payload.score === null || payload.score === undefined ? "—" : String(payload.score);
+    if (gradeLevel) gradeLevel.textContent = payload.level || "";
+    if (gradeComment) gradeComment.textContent = payload.comment || "老师没有填写评语。";
+    if (gradeDetails) {
+      gradeDetails.innerHTML = "";
+      var details = Array.isArray(payload.details) ? payload.details : [];
+      if (!details.length) {
+        var emptyLine = document.createElement("li");
+        emptyLine.textContent = "老师没有填写分项得分。";
+        gradeDetails.appendChild(emptyLine);
+      } else {
+        details.forEach(function (item) {
+          if (!item || typeof item !== "object") return;
+          var li = document.createElement("li");
+          var name = document.createElement("span");
+          name.textContent = item.item || "评分项";
+          var score = document.createElement("b");
+          score.textContent = item.score === null || item.score === undefined ? "—" : String(item.score);
+          li.appendChild(name);
+          li.appendChild(score);
+          if (item.note) {
+            var note = document.createElement("em");
+            note.textContent = item.note;
+            li.appendChild(note);
+          }
+          gradeDetails.appendChild(li);
+        });
+      }
+    }
+    var reportUrl = payload.report_url || "";
+    var reportDisplayUrl = reportUrl
+      ? reportUrl + (reportUrl.indexOf("?") >= 0 ? "&" : "?") + "_grade=" + Date.now()
+      : "";
+    show(gradeNoReport, !reportUrl);
+    show(gradeReportBtn, !!reportUrl);
+    show(gradeReportImg, false);
+    show(gradeReportActions, false);
+    if (gradeReportImg) {
+      gradeReportImg.classList.remove("is-full");
+      gradeReportImg.removeAttribute("src");
+    }
+    if (gradeReportBtn) {
+      gradeReportBtn.textContent = "查看成绩报告单";
+      gradeReportBtn.disabled = !reportUrl;
+    }
+    if (gradeDownload) {
+      gradeDownload.href = reportDisplayUrl || "#";
+      show(gradeDownload, !!reportUrl);
+    }
+    show(gradeContent, true);
+  }
+
+  function loadGrade() {
+    setError(gradeError, "");
+    show(gradeEmpty, false);
+    show(gradeContent, false);
+    fetch("/api/my/grade", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Cache-Control": "no-cache" }
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (!payload || !payload.ok) {
+          if (payload && payload.error === "identity_required") {
+            identity = null;
+            showIdentity();
+          } else {
+            setError(gradeError, (payload && payload.message) || "成绩暂时加载失败，请稍后重试。");
+          }
+          return;
+        }
+        if (!payload.published) {
+          show(gradeEmpty, true);
+          return;
+        }
+        renderGrade(payload);
+      })
+      .catch(function () {
+        setError(gradeError, "成绩暂时加载失败，请确认在同一局域网后重试。");
+      });
+  }
+
+  function showGrade() {
+    if (!identity) {
+      showIdentity();
+      return;
+    }
+    setGradeTab("grades");
+    setStep("done");
     show(tokenBox, false);
     show(identityView, false);
     show(submitView, true);
+    show(submitForm, false);
+    show(gradePanel, true);
     show(success, false);
-    checkResume();
+    loadGrade();
     window.scrollTo(0, 0);
   }
 
@@ -1177,6 +1317,50 @@
       });
   });
 
+  tabSubmit.addEventListener("click", function () {
+    showSubmitTab(false);
+  });
+
+  tabGrades.addEventListener("click", function () {
+    showGrade();
+  });
+
+  if (gradeReportBtn) {
+    gradeReportBtn.addEventListener("click", function () {
+      if (!gradeReportImg || !gradeDownload || !gradeDownload.getAttribute("href")) return;
+      var url = gradeDownload.getAttribute("href");
+      if (!gradeReportImg.getAttribute("src")) {
+        gradeReportImg.src = url;
+      }
+      show(gradeReportImg, true);
+      show(gradeReportActions, true);
+      gradeReportBtn.textContent = "报告单已展开";
+      gradeReportImg.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+
+  if (gradeReportImg) {
+    gradeReportImg.addEventListener("click", function () {
+      gradeReportImg.classList.toggle("is-full");
+    });
+    gradeReportImg.addEventListener("error", function () {
+      show(gradeReportImg, false);
+      show(gradeReportActions, false);
+      show(gradeNoReport, true);
+    });
+  }
+
+  if (gradeCloseReport) {
+    gradeCloseReport.addEventListener("click", function () {
+      if (gradeReportImg) {
+        gradeReportImg.classList.remove("is-full");
+        show(gradeReportImg, false);
+      }
+      show(gradeReportActions, false);
+      if (gradeReportBtn) gradeReportBtn.textContent = "查看成绩报告单";
+    });
+  }
+
   pickBtn.addEventListener("click", function () {
     fileInput.click();
   });
@@ -1314,7 +1498,10 @@
     show(pausedBox, false);
     resetSubmitState();
     setStep("files");
+    setGradeTab("submit");
     show(submitView, true);
+    show(submitForm, true);
+    show(gradePanel, false);
     show(success, false);
     window.scrollTo(0, 0);
   });

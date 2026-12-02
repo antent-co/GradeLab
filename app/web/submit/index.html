@@ -12,7 +12,7 @@
   <header class="head">
     <div class="tag head-tag">提交端</div>
     <h1>GradeLab · 提交端</h1>
-    <p class="sub">仅用于提交作业；批改与成绩请用教师桌面端。</p>
+    <p class="sub">提交作业，并查看老师发布的成绩与报告。</p>
   </header>
 
   <ol class="steps" id="steps" aria-label="提交进度">
@@ -102,6 +102,11 @@
       <button id="switchBtn" class="link-btn" type="button">退出登录</button>
     </div>
 
+    <div class="auth-tabs grade-tabs" role="tablist">
+      <button id="tabSubmit" class="auth-tab on" type="button" role="tab">提交作业</button>
+      <button id="tabGrades" class="auth-tab" type="button" role="tab">我的成绩</button>
+    </div>
+
     <form id="submitForm" class="card" novalidate>
       <h2 class="section-title">提交文件</h2>
       <div id="resumeBox" class="resume-box hidden" role="status">
@@ -139,6 +144,38 @@
       <button id="submitBtn" class="primary" type="submit">提交</button>
       <p id="formStatus" class="hint center">提交后请等待页面提示，不要重复点击。</p>
     </form>
+
+    <section id="gradePanel" class="card hidden" aria-live="polite">
+      <h2 class="section-title">我的成绩</h2>
+      <p class="hint">只显示老师已发布的成绩和报告单。</p>
+      <div id="gradeEmpty" class="grade-empty hidden">
+        <b>老师尚未发布本次成绩</b>
+        <span>发布后会显示在这里，请稍后再看。</span>
+      </div>
+      <div id="gradeError" class="error-box hidden" role="alert"></div>
+      <div id="gradeContent" class="hidden">
+        <div class="grade-head">
+          <b id="gradeTitle">本次批改</b>
+          <span id="gradeTime"></span>
+        </div>
+        <div class="grade-score">
+          <span id="gradeValue" class="grade-value">—</span>
+          <span id="gradeLevel" class="grade-level"></span>
+        </div>
+        <h3>教师评价</h3>
+        <p id="gradeComment" class="grade-comment"></p>
+        <h3>分项得分</h3>
+        <ul id="gradeDetails" class="grade-details"></ul>
+        <h3>成绩报告单</h3>
+        <p id="gradeNoReport" class="hint hidden">报告单暂不可用，请联系老师。</p>
+        <button id="gradeReportBtn" class="secondary" type="button">查看成绩报告单</button>
+        <img id="gradeReportImg" class="grade-report-img hidden" alt="成绩报告单">
+        <div id="gradeReportActions" class="grade-actions hidden">
+          <a id="gradeDownload" class="secondary" href="#" download="成绩报告单.png">保存图片</a>
+          <button id="gradeCloseReport" class="secondary" type="button">收起</button>
+        </div>
+      </div>
+    </section>
   </section>
 
   <section id="success" class="card success hidden" aria-live="polite">

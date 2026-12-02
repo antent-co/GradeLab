@@ -2,7 +2,7 @@
 ; 编译：ISCC.exe installer.iss
 
 #define MyAppName "GradeLab"
-#define MyAppVersion "1.0.1Beta"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "GradeLab.exe"
 #define MyAppPublisher "GradeLab"
 #define MyAppURL "https://github.com/antent-co/GradeLab"

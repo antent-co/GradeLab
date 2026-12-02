@@ -22,15 +22,16 @@ from .excel_service import (
     write_class_summary,
     write_score_sheet,
 )
+from .grade_publish import report_targets as build_report_targets
 from .llm_client import LLMError, chat
 from .models import GradingResult, Student
 from .project_analysis import analysis_lines, binary_summary
 from .report_renderer import render_report, render_teaching_report, safe_filename
+from .risk_service import build_risk, detect_anomalies
+from .similarity_service import find_similar_code
 from .submission_guard import detect_flags, find_duplicates, neutralize_markers
 from .submission_types import (
     BINARY_EXT,
-    CODE_EXT,
-    DOC_EXT,
     IMAGE_EXT,
     SHEET_EXT,
     SUPPORTED_EXT,
@@ -713,6 +714,7 @@ def grade_project(
     results: list[GradingResult] = []
     roots: dict[str, Path] = {}
     raw_texts: dict[str, str] = {}
+    anomalies_by_key: dict[str, list[dict]] = {}
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     for index, submission in enumerate(submissions, start=1):
@@ -772,6 +774,14 @@ def grade_project(
             log(f"✗ {submission.key}：{result.error}")
             progress(index, total, f"跳过：{submission.key}")
             continue
+
+        anomalies_by_key[submission.key] = detect_anomalies(
+            submission.files,
+            content,
+            instruction=instruction,
+            student_id=student_id,
+            name=name,
+        )
 
         # 本地先识别可疑内容，再把学生自带的边界标记中和掉，避免越出数据区
         flags = detect_flags(content)
@@ -854,9 +864,35 @@ def grade_project(
         result.status = _result_status(result)
         log(f"⚠ {key}：{result.status}")
 
+    progress(total, total, "正在检测代码相似度…")
+    similarity_by_key = find_similar_code(
+        [(submission.key, submission.root, submission.files) for submission in submissions],
+        progress=log,
+    )
+    for matches in similarity_by_key.values():
+        for match in matches:
+            match["other_name"] = name_by_key.get(
+                str(match.get("other_key") or ""),
+                str(match.get("other_key") or ""),
+            )
+    for result in results:
+        result.risk = build_risk(
+            error=result.error,
+            flags=result.flags,
+            similarities=similarity_by_key.get(result.key, []),
+            anomalies=anomalies_by_key.get(result.key, []),
+        )
+        result.status = str(result.risk.get("label") or "正常")
+        if result.risk.get("level") not in ("normal", None):
+            log(f"⚠ {result.key}：{result.status}")
+
     scores = [r.score for r in results if r.score is not None]
     average = round(sum(scores) / len(scores), 1) if scores else 0.0
-    flagged = sum(1 for r in results if r.flags)
+    flagged = sum(
+        1
+        for r in results
+        if r.error or str((r.risk or {}).get("level") or "normal") != "normal"
+    )
     log(
         f"完成：成功 {len(scores)} 份，失败 {sum(1 for r in results if r.error)} 份"
         + (f"，需复核 {flagged} 份" if flagged else "")
@@ -902,25 +938,7 @@ def grade_project(
         except Exception as exc:
             payload["summary_error"] = str(exc)
 
-    report_targets: list[dict] = []
-    folder_counts: dict[str, int] = {}
-    for record in records:
-        folder = str(roots.get(str(record.get("key", "")), root))
-        folder_counts[folder] = folder_counts.get(folder, 0) + 1
-
-    for record in records:
-        if record.get("score") is None and not record.get("comment"):
-            continue
-        folder = roots.get(str(record.get("key", "")), root)
-        # 多份提交共用同一目录时，文件名带上学生信息避免互相覆盖
-        if folder_counts.get(str(folder), 0) > 1 or folder == root:
-            base = str(record.get("key") or record.get("name") or "未命名")
-            filename = safe_filename(base) + "_成绩报告单.png"
-        else:
-            filename = "成绩报告单.png"
-        report_targets.append(
-            {"record": record, "folder": str(folder), "filename": filename}
-        )
+    report_targets = build_report_targets(records, roots, root)
 
     reports_dir = ""
     report_count = 0

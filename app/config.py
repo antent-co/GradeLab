@@ -12,7 +12,7 @@ from typing import Any
 
 APP_NAME = "GradeLab"
 APP_ID = "SmartGrader"
-APP_VERSION = "1.0.1Beta"
+APP_VERSION = "1.0.1"
 
 DEFAULT_DEEPSEEK_BASE = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"

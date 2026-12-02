@@ -16,6 +16,8 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import QApplication
 
+_CURRENT_MODE = "light"
+
 FONT_FAMILY = "Microsoft YaHei UI"
 
 PALETTES: dict[str, dict[str, str]] = {
@@ -521,6 +523,20 @@ QFrame#PreviewWarn {
     border: 1px solid rgba(245, 158, 11, 0.30);
     border-radius: ${rs}px;
 }
+QFrame#CompletionBar {
+    background: $accent_soft;
+    border: 1px solid $accent;
+    border-radius: ${r}px;
+}
+QProgressBar#ScoreDistBar {
+    background: $chip;
+    border: none;
+    border-radius: 3px;
+}
+QProgressBar#ScoreDistBar::chunk {
+    background: $accent;
+    border-radius: 3px;
+}
 QLabel#PreviewChip {
     background: $chip;
     color: $text_muted;
@@ -584,6 +600,11 @@ QTabWidget::pane {
     border-radius: ${r}px;
     top: -1px;
 }
+QTabWidget#InspectorTabs::pane {
+    border: none;
+    background: transparent;
+    top: -1px;
+}
 QTabBar::tab {
     background: transparent;
     color: $text_muted;
@@ -641,6 +662,10 @@ def resolve_mode(mode: str) -> str:
     if mode == "system":
         return "dark" if system_is_dark() else "light"
     return "dark" if mode == "dark" else "light"
+
+
+def current_mode() -> str:
+    return _CURRENT_MODE
 
 
 _ARROW_CACHE: dict[tuple[str, str], str] = {}
@@ -719,6 +744,8 @@ def apply(app: QApplication, config) -> None:
     bg_color = str(config.get("theme.background_color") or "")
 
     palette = PALETTES[resolve_mode(mode)]
+    global _CURRENT_MODE
+    _CURRENT_MODE = resolve_mode(mode)
     arrow_up = _ensure_arrow_icon(palette["text_muted"], "up")
     arrow_down = _ensure_arrow_icon(palette["text_muted"], "down")
     app.setStyleSheet(

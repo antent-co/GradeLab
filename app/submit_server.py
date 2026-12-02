@@ -28,6 +28,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from werkzeug.serving import make_server
 
 from .config import app_dir
+from .grade_publish import load_published_grade, resolve_report_path
 from .lan_server import _safe_extract_zip, _web_dir, lan_ip
 
 logger = logging.getLogger("gradelab.submit")
@@ -1077,6 +1078,15 @@ class SubmitServer:
                     return ("Forbidden", 403)
             return None
 
+        @app.after_request
+        def no_store_grades(response):
+            # 成绩接口按会话返回个人数据，禁止浏览器/代理缓存，避免切换账号串号。
+            if request.path.startswith("/api/my/"):
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Pragma"] = "no-cache"
+                response.headers["Expires"] = "0"
+            return response
+
         @app.get("/")
         def index():
             page = static_dir / "index.html"
@@ -1234,6 +1244,62 @@ class SubmitServer:
         def logout():
             session.pop("identity", None)
             return jsonify({"ok": True})
+
+        @app.get("/api/my/grade")
+        def my_grade():
+            if not self._token_ok():
+                return fail("bad_token", "访问口令不正确，请向老师重新获取链接。", 403)
+            identity = current_identity()
+            if identity is None:
+                return fail("identity_required", "请先登录提交端。", 401)
+            if self.workspace is None:
+                return jsonify({"ok": True, "published": False})
+            student_id = _normalize_student_id(identity.get("student_id") or "")
+            record = load_published_grade(self.workspace, student_id)
+            if record is None:
+                return jsonify({"ok": True, "published": False})
+            report_url = "/api/my/report.png" if record.get("report_file") else ""
+            return jsonify(
+                {
+                    "ok": True,
+                    "published": True,
+                    "title": str(record.get("title") or "本次批改"),
+                    "score": record.get("score"),
+                    "level": str(record.get("level") or ""),
+                    "comment": str(record.get("comment") or ""),
+                    "details": [
+                        item
+                        for item in (record.get("details") or [])
+                        if isinstance(item, dict)
+                    ],
+                    "published_at": str(record.get("published_at") or ""),
+                    "revision": int(record.get("source_revision") or 0),
+                    "report_url": report_url,
+                }
+            )
+
+        @app.get("/api/my/report.png")
+        def my_report():
+            if not self._token_ok():
+                return fail("bad_token", "访问口令不正确，请向老师重新获取链接。", 403)
+            identity = current_identity()
+            if identity is None:
+                return fail("identity_required", "请先登录提交端。", 401)
+            if self.workspace is None:
+                return fail("report_not_found", "成绩报告单暂不可用。", 404)
+            student_id = _normalize_student_id(identity.get("student_id") or "")
+            record = load_published_grade(self.workspace, student_id)
+            if record is None:
+                return fail("report_not_found", "成绩报告单暂不可用。", 404)
+            path = resolve_report_path(
+                self.workspace,
+                str(record.get("report_file") or ""),
+            )
+            if path is None:
+                return fail("report_not_found", "成绩报告单暂不可用。", 404)
+            response = send_file(path, mimetype="image/png")
+            response.headers["Cache-Control"] = "no-store"
+            return response
 
         @app.post("/api/submit")
         def submit():

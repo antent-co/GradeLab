@@ -140,7 +140,14 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.home = HomePage(self.config, self.store)
         self.template = TemplatePage(self.config)
-        self.history = HistoryPage(self.store)
+        self.history = HistoryPage(
+            self.store,
+            current_workspace=lambda: str(
+                self.home.workspace
+                or self.config.get("app.last_workspace", "")
+                or ""
+            ),
+        )
         self.settings = SettingsPage(self.config)
         self.stack.addWidget(self.home)
         self.stack.addWidget(self.template)

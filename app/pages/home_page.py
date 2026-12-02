@@ -43,6 +43,7 @@ from ..llm_client import LLMError, resolve_api_config
 from ..models import Student
 from ..preview_dialog import SubmissionPreviewDialog
 from ..result_dialog import GradingResultDialog
+from ..risk_service import aggregate
 from ..store import ProjectStore
 from ..submit_server import submit_server
 from ..template_picker import TemplatePickerPopup
@@ -1217,8 +1218,14 @@ class HomePage(QWidget):
             "title": instruction[:40],
             "h5_template": h5 if use_h5 else "",
             "template_path": str(self.config.get("app.template_path", "") or ""),
+            "rubric_path": rubric,
+            "exam_path": str(self.config.get("app.exam_path", "") or ""),
+            "answer_path": str(self.config.get("app.answer_path", "") or ""),
             "report_background": str(self.config.get("app.report_background", "") or ""),
             "export_defaults": {"sheet": True, "summary": True, "report": True},
+            "api": api,
+            "show_completion_prompt": True,
+            "current_workspace": str(self.workspace),
         }
 
         params = dict(
@@ -1369,7 +1376,11 @@ class HomePage(QWidget):
             "mode": context.get("mode") or self._mode,
             "template_path": context.get("template_path", ""),
             "h5_template": context.get("h5_template", ""),
+            "rubric_path": context.get("rubric_path", ""),
+            "exam_path": context.get("exam_path", ""),
+            "answer_path": context.get("answer_path", ""),
             "report_background": context.get("report_background", ""),
+            "risk": aggregate(result.get("results") or []),
             "status": "已完成",
         }
         self.store.add(record)
@@ -1401,8 +1412,39 @@ class HomePage(QWidget):
         QTimer.singleShot(0, lambda: self._open_result_dialog(result, context, record))
 
     def _open_result_dialog(self, result: dict, context: dict, record: dict | None) -> None:
+        context = dict(context or {})
+
+        def on_updated(payload: dict, revision_path: str) -> None:
+            if record is not None:
+                record["results_path"] = revision_path
+                record["review_session_id"] = str(payload.get("session_id") or "")
+                record["revision"] = int(payload.get("revision") or 0)
+                record["avg"] = payload.get("average", record.get("avg", 0))
+                self.store.update(record)
+                self.project_saved.emit()
+            self._last_result = payload
+            self._last_context = dict(context)
+            self._last_result["results_path"] = revision_path
+            self._show_stats(payload)
+
+        context["on_result_updated"] = on_updated
+        context["on_published"] = lambda: self.project_saved.emit()
+        context["current_workspace"] = str(self.workspace)
         dialog = GradingResultDialog(result, context, self)
         dialog.exec()
+        if isinstance(self._last_context, dict):
+            self._last_context["show_completion_prompt"] = False
+        session = getattr(dialog, "chat_session", None)
+        if (
+            record is not None
+            and session is not None
+            and session.file_path().is_file()
+        ):
+            record["review_session_id"] = session.session_id
+            record["revision"] = int(session.revision or 0)
+            record["results_path"] = str(dialog.result.get("results_path") or record.get("results_path", ""))
+            self.store.update(record)
+            self.project_saved.emit()
         self._apply_export_result(record, dialog.exported)
 
     def _show_last_result(self) -> None:

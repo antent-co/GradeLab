@@ -28,7 +28,7 @@ if errorlevel 1 goto :error
 :done
 echo.
 echo 打包完成：dist\GradeLab\GradeLab.exe
-echo 安装包：dist\GradeLab-Setup-1.0.1Beta.exe
+echo 安装包：dist\GradeLab-Setup-1.0.1.exe
 pause
 exit /b 0
 

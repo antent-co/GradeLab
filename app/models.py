@@ -30,6 +30,9 @@ class GradingResult:
     report: dict = field(default_factory=dict)
     status: str = ""
     flags: list = field(default_factory=list)
+    risk: dict = field(default_factory=dict)
+    session_id: str = ""
+    revision: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)

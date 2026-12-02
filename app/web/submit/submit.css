@@ -385,7 +385,115 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
   box-shadow: 0 2px 8px rgba(15, 17, 21, 0.08);
 }
 
-/* ---------- 步骤指示（口令 → 账号 → 提交 → 完成） ---------- */
+.grade-tabs { margin-bottom: 12px; }
+
+.grade-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.grade-empty b { color: var(--text); font-size: 15px; }
+
+.grade-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.grade-head b { font-size: 17px; line-height: 1.4; }
+.grade-head span { color: var(--caption); font-size: 12px; white-space: nowrap; }
+
+.grade-score {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.grade-value { color: var(--accent-press); font-size: 40px; line-height: 1; font-weight: 800; }
+.grade-level { color: var(--accent-press); font-size: 15px; font-weight: 700; }
+
+#gradePanel h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+.grade-comment {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.grade-details {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grade-details li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+}
+.grade-details li b { margin-left: auto; color: var(--text); }
+.grade-details li em {
+  flex-basis: 100%;
+  color: var(--caption);
+  font-size: 13px;
+  font-style: normal;
+  line-height: 1.5;
+}
+
+#gradeReportBtn { margin-top: 8px; min-height: 44px; width: 100%; }
+.grade-report-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 70vh;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  object-fit: contain;
+  background: #fff;
+  cursor: zoom-in;
+}
+.grade-report-img.is-full {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  width: 100vw;
+  max-height: none;
+  height: 100vh;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  background: rgba(8, 10, 14, 0.94);
+  object-fit: contain;
+  cursor: zoom-out;
+}
+.grade-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.grade-actions .secondary { flex: 1; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+
+/* ---------- 姝ラ鎸囩ず锛堝彛浠?鈫?璐﹀彿 鈫?鎻愪氦 鈫?瀹屾垚锛?---------- */
 .steps {
   list-style: none;
   display: flex;
@@ -424,7 +532,7 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
 .step.on i { background: var(--accent); color: #fff; }
 .step.done i { background: #dbe7ff; color: var(--accent); }
 
-/* ---------- 文件卡片列表 ---------- */
+/* ---------- 鏂囦欢鍗＄墖鍒楄〃 ---------- */
 .file-empty {
   margin-top: 10px;
   padding: 16px 14px;
@@ -485,7 +593,7 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
 
 .file-remove:active { background: var(--bg); color: var(--danger); }
 
-/* ---------- 上传进度 ---------- */
+/* ---------- 涓婁紶杩涘害 ---------- */
 .progress {
   height: 6px;
   margin: 2px 0 12px;
@@ -503,7 +611,7 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
   transition: width 0.2s ease;
 }
 
-/* ---------- 断点续传 / 暂停提示 ---------- */
+/* ---------- 鏂偣缁紶 / 鏆傚仠鎻愮ず ---------- */
 .resume-box {
   display: flex;
   flex-wrap: wrap;
@@ -543,7 +651,7 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
 .file-state.uploading { color: var(--accent); }
 .file-state.done { color: var(--success); }
 
-/* ---------- 成功页明细 ---------- */
+/* ---------- 鎴愬姛椤垫槑缁?---------- */
 .success-grid {
   margin: 14px 0 0;
   padding: 0;
@@ -573,4 +681,3 @@ form.busy .file-remove { pointer-events: none; opacity: 0.6; }
   .badge { width: 40px; height: 40px; font-size: 10px; }
   .file-remove { min-width: 48px; }
 }
-

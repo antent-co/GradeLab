@@ -1,4 +1,4 @@
-﻿GradeLab V1.0.1Beta - Setup Guide
+GradeLab V1.0.1 - Setup Guide
 ========================================
 
 1. What GradeLab does
@@ -43,4 +43,4 @@ on a local port after you explicitly enable it.
 - A valid API key configured in Settings before first use
 
 6. Version
-V1.0.1Beta (1.0.1Beta)
+V1.0.1 (1.0.1)
